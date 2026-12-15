@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LiteCord
+GenericName=Discord Client
+Comment=A lightweight, native Discord client
+Exec=litecord
+Icon=litecord
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+StartupWMClass=litecord

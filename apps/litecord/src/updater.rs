@@ -1,0 +1,929 @@
+//! Automatic updates, for an installed LiteCord:
+//! - **Windows:** installed with LiteCordSetup (the uninstaller is beside the
+//!   program). The new version's installer runs silently; it moves the
+//!   running program aside, as `litecord.old`.
+//! - **Linux:** installed with the release download's `install.sh`, which
+//!   records where it put the program. The new program from the release's
+//!   `.tar.gz` is renamed over it (the running one carries on from the old
+//!   file). Copies from a package manager, such as the AUR's, have no record
+//!   and are left to it.
+//! - **macOS:** LiteCord.app in a folder LiteCord may write to, such as
+//!   Applications (not the disk image itself). The new LiteCord.app is copied
+//!   out of the release's `.dmg` beside it and swapped in; the old one is
+//!   kept as `.LiteCord-old.app` until the next start.
+//!
+//! A minute after it starts, and every six hours after that, LiteCord asks
+//! GitHub for its latest release. A newer version's download (the Windows
+//! installer, the Linux .tar.gz or the macOS .dmg) is checked against the
+//! SHA-256 and the signature published beside it (made with LiteCord's
+//! update key, which isn't on GitHub, see [`UPDATE_KEY`]) and installed for
+//! the next start, and the title bar shows Discord's green "Update Ready!"
+//! button, which restarts into it.
+//!
+//! Whether it does this is one switch in Settings → About (on unless turned
+//! off): on Windows the registry value `HKCU\Software\LiteCord\AutoUpdate`
+//! (0 = off), also set on the installer's last page; elsewhere the file
+//! `auto-update` in the config folder ("0" = off). "Check for Updates" works
+//! either way.
+//!
+//! A release build that wasn't installed doesn't update itself. It can only
+//! say when a new version is out (the same green button, which opens the
+//! release page), and only once "Check for new versions" is switched on in
+//! Settings → About: the file `update-notice` in the config folder ("1" =
+//! on, off unless switched on). Until then it never contacts GitHub.
+//! Development builds never check.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Look for updates. Finds nothing while [`repo!`] is private: GitHub hides
+/// a private repository's releases from anyone not logged in.
+const CHECKS: bool = true;
+
+/// The GitHub repository LiteCord's releases come from (owner/name), on the
+/// owner's own account so nobody else can claim it.
+macro_rules! repo {
+    () => {
+        "heyEnvy/LiteCord"
+    };
+}
+
+/// The latest published (not draft, not pre-release) release.
+const LATEST: &str = concat!("https://api.github.com/repos/", repo!(), "/releases/latest");
+/// The public page that redirects to the latest release's tag: read when the
+/// API's allowance (60 an hour per address without a login) is used up (#275),
+/// and opened by the green button of a copy that doesn't update itself.
+pub const LATEST_PAGE: &str = concat!("https://github.com/", repo!(), "/releases/latest");
+/// Where downloads come from (nothing else is installed).
+const DOWNLOADS: &str = concat!("https://github.com/", repo!(), "/releases/download/");
+pub const RELEASES_PAGE: &str = concat!("https://github.com/", repo!(), "/releases");
+/// LiteCord's GitHub page.
+pub const REPO_PAGE: &str = concat!("https://github.com/", repo!());
+/// The public half of LiteCord's update key. A download is installed only
+/// with a `.sig` made with its secret half (`litecord-sign` in apps/setup,
+/// kept on the maintainer's PC): publishing a release on GitHub, the
+/// account's or a stolen login's, isn't enough to put code on every installed
+/// LiteCord. (RustCord's key was here once: LiteCord never takes updates
+/// signed by it.)
+const UPDATE_KEY: Option<[u8; 32]> = Some([
+    0x92, 0x00, 0x44, 0xe4, 0xf4, 0xcf, 0x7e, 0x7b, 0x05, 0xed, 0x7a, 0x2f, 0x18, 0x77, 0x27, 0xe7,
+    0xfb, 0xac, 0x3c, 0xd1, 0x43, 0xaf, 0xea, 0xec, 0x01, 0x50, 0xc0, 0x27, 0xaa, 0x6f, 0x97, 0xea,
+]);
+const FIRST_CHECK: Duration = Duration::from_secs(60);
+const EVERY: Duration = Duration::from_secs(6 * 3600);
+#[cfg(windows)]
+const EXE: &str = "litecord.exe";
+#[cfg(windows)]
+const UNINSTALLER: &str = "litecord-uninstall.exe";
+
+#[derive(Clone, PartialEq)]
+pub enum Status {
+    /// Not checked yet.
+    Idle,
+    Checking,
+    /// Nothing newer, as of then.
+    UpToDate(chrono::DateTime<chrono::Local>),
+    Downloading { version: String, done: u64, total: u64 },
+    Installing(String),
+    /// Installed: LiteCord starts as this version from now on.
+    Ready(String),
+    /// Out, for a copy that doesn't update itself: it's on the release page.
+    Available(String),
+    Failed(String),
+}
+
+impl Status {
+    /// Checking, downloading or installing.
+    pub fn busy(&self) -> bool {
+        matches!(self, Self::Checking | Self::Downloading { .. } | Self::Installing(_))
+    }
+}
+
+pub struct Updater {
+    status: Arc<Mutex<Status>>,
+    enabled: bool,
+    check_now: Sender<()>,
+    /// None for a copy that wasn't installed: it only says when a new
+    /// version is out.
+    install: Option<Install>,
+    /// What the checking thread starts with, until it runs (see `spawn`).
+    unstarted: Option<(Receiver<()>, eframe::egui::Context, String, Duration)>,
+}
+
+impl Updater {
+    /// Start checking in the background (see the module's notes). None for
+    /// a development build that wasn't installed.
+    pub fn start(ctx: &eframe::egui::Context) -> Option<Self> {
+        if !CHECKS {
+            return None;
+        }
+        // Dev aid (`LITECORD_DEV_UPDATE_FROM=<version>`): a development build
+        // acts as the installed copy at that version, checking right away,
+        // so an update can be tried from start to end. On Windows it goes to
+        // the real install, in %LOCALAPPDATA%\Programs\LiteCord; elsewhere
+        // the build itself has to be installed.
+        let pretend = crate::diagnostics::dev_var("LITECORD_DEV_UPDATE_FROM").ok();
+        let install = Install::find(pretend.is_some());
+        if install.is_none() && cfg!(debug_assertions) {
+            return None;
+        }
+        let first = if pretend.is_some() { Duration::from_secs(5) } else { FIRST_CHECK };
+        let version = pretend.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+        let (check_now, wake) = std::sync::mpsc::channel();
+        let enabled = switched_on(install.is_some());
+        let mut updater = Self { status: Arc::new(Mutex::new(Status::Idle)), enabled, check_now, install, unstarted: Some((wake, ctx.clone(), version, first)) };
+        // A copy that only looks starts nothing until that's switched on.
+        if updater.install.is_some() || enabled {
+            updater.spawn();
+        }
+        Some(updater)
+    }
+
+    /// Start the checking thread (once).
+    fn spawn(&mut self) {
+        let Some((wake, ctx, version, first)) = self.unstarted.take() else { return };
+        let (shared, place) = (self.status.clone(), self.install.clone());
+        if let Err(e) = std::thread::Builder::new().name("updater".into()).spawn(move || run(&shared, &wake, &ctx, place.as_ref(), version, first)) {
+            log::warn!("updater: couldn't start ({e})");
+        }
+    }
+
+    /// Whether new versions install themselves (an installed copy), or are
+    /// only announced.
+    pub fn installs(&self) -> bool {
+        self.install.is_some()
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.lock().map(|s| s.clone()).unwrap_or(Status::Idle)
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Turn automatic updates (or, for a copy that wasn't installed, "Check
+    /// for new versions") on or off. Turning them on checks right away.
+    pub fn set_enabled(&mut self, on: bool) {
+        self.enabled = on;
+        if self.install.is_some() {
+            set_enabled(on);
+            log::info!("updater: automatic updates turned {}", if on { "on" } else { "off" });
+        } else {
+            set_notice(on);
+            log::info!("updater: looking for new versions turned {}", if on { "on" } else { "off" });
+        }
+        if on {
+            self.spawn();
+            if !self.status().busy() {
+                let _ = self.check_now.send(());
+            }
+        }
+    }
+
+    /// "Check for Updates": also installs what it finds, when updates are
+    /// off. A copy that only looks doesn't, while that's switched off.
+    pub fn check_now(&self) {
+        if (self.install.is_some() || self.enabled) && !self.status().busy() {
+            let _ = self.check_now.send(());
+        }
+    }
+
+    /// The title bar's button: Some(true) when an update is ready (or, for a
+    /// copy that doesn't update itself, out), Some(false) while one is
+    /// being fetched.
+    pub fn title_bar_button(&self) -> Option<bool> {
+        match &*self.status.lock().ok()? {
+            Status::Ready(_) | Status::Available(_) => Some(true),
+            Status::Downloading { .. } | Status::Installing(_) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The installed program (the new version, once one is ready).
+    pub fn exe(&self) -> Option<PathBuf> {
+        self.install.as_ref().map(Install::exe)
+    }
+}
+
+/// The program LiteCordSetup installed, when this copy is it (whatever the
+/// update switch says). Only such a copy may put itself among the programs
+/// Windows starts at sign-in (autostart.rs). Looked up once.
+#[cfg(windows)]
+pub fn installed_exe() -> Option<&'static Path> {
+    static EXE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| Install::find(false).map(|i| i.exe())).as_deref()
+}
+
+/// Where this copy is installed, and so how a new version replaces it.
+#[derive(Clone, Debug, PartialEq)]
+enum Install {
+    /// LiteCordSetup's folder.
+    #[cfg(windows)]
+    Windows(PathBuf),
+    /// The program `install.sh` put in place.
+    #[cfg(target_os = "linux")]
+    Linux(PathBuf),
+    /// The LiteCord.app the program runs from.
+    #[cfg(target_os = "macos")]
+    Mac(PathBuf),
+}
+
+impl Install {
+    /// This copy's install; None for a copy that doesn't update itself.
+    #[cfg(windows)]
+    fn find(pretend: bool) -> Option<Self> {
+        let dir = if pretend {
+            PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs").join("LiteCord")
+        } else {
+            let exe = std::env::current_exe().ok()?;
+            if !exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)) {
+                return None;
+            }
+            exe.parent()?.to_path_buf()
+        };
+        dir.join(UNINSTALLER).exists().then_some(Self::Windows(dir))
+    }
+
+    /// The program `install.sh` recorded, when it is the one running.
+    /// (Releases are built for x86-64 only.)
+    #[cfg(target_os = "linux")]
+    fn find(_pretend: bool) -> Option<Self> {
+        if !cfg!(target_arch = "x86_64") {
+            return None;
+        }
+        let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+        let recorded = std::fs::read_to_string(linux_install_record()?).ok()?;
+        let recorded = Path::new(recorded.trim()).canonicalize().ok()?;
+        (recorded == exe).then_some(Self::Linux(exe))
+    }
+
+    /// The app bundle around the program, when LiteCord may replace it:
+    /// not on a disk image, not in a translocated (quarantined) copy, and
+    /// in a folder it can write to.
+    #[cfg(target_os = "macos")]
+    fn find(_pretend: bool) -> Option<Self> {
+        let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+        let macos = exe.parent()?;
+        let app = macos.parent()?.parent()?;
+        if macos.file_name()? != "MacOS" || app.extension()? != "app" {
+            return None;
+        }
+        let place = app.to_string_lossy();
+        if place.starts_with("/Volumes/") || place.contains("/AppTranslocation/") {
+            return None;
+        }
+        writable(app.parent()?).then(|| Self::Mac(app.to_path_buf()))
+    }
+
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    fn find(_pretend: bool) -> Option<Self> {
+        None
+    }
+
+    /// The installed program.
+    fn exe(&self) -> PathBuf {
+        match self {
+            #[cfg(windows)]
+            Self::Windows(dir) => dir.join(EXE),
+            #[cfg(target_os = "linux")]
+            Self::Linux(exe) => exe.clone(),
+            #[cfg(target_os = "macos")]
+            Self::Mac(app) => app.join("Contents").join("MacOS").join("litecord"),
+        }
+    }
+
+    /// The release file this install updates from.
+    fn asset(&self, version: &str) -> String {
+        let which = match self {
+            #[cfg(windows)]
+            Self::Windows(_) => 0,
+            #[cfg(target_os = "linux")]
+            Self::Linux(_) => 1,
+            #[cfg(target_os = "macos")]
+            Self::Mac(_) => 2,
+        };
+        std::mem::take(&mut release_files(version)[which])
+    }
+
+    /// Removes what the last update left behind: the program it moved aside
+    /// (it was running then), or a half-finished copy.
+    fn clean_up(&self) {
+        match self {
+            #[cfg(windows)]
+            Self::Windows(dir) => {
+                for old in ["litecord.old", "litecord.old2"] {
+                    let _ = std::fs::remove_file(dir.join(old));
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Self::Linux(exe) => {
+                let _ = std::fs::remove_file(staged_program(exe));
+            }
+            #[cfg(target_os = "macos")]
+            Self::Mac(app) => {
+                let _ = std::fs::remove_dir_all(aside_app(app, "old"));
+            }
+        }
+    }
+
+    /// Installs the checked download `file` (LiteCord `version`) for the next start.
+    fn install(&self, file: &Path, version: &str) -> Result<(), String> {
+        match self {
+            #[cfg(windows)]
+            Self::Windows(dir) => run_installer(file, dir, version),
+            #[cfg(target_os = "linux")]
+            Self::Linux(exe) => install_tarball(file, exe, version),
+            #[cfg(target_os = "macos")]
+            Self::Mac(app) => install_dmg(file, app, version),
+        }
+    }
+}
+
+/// Where `install.sh` records the program it installed:
+/// `~/.local/share/litecord/install-path` (or under `$XDG_DATA_HOME`).
+#[cfg(target_os = "linux")]
+fn linux_install_record() -> Option<PathBuf> {
+    let data = match std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(std::env::var_os("HOME")?).join(".local").join("share"),
+    };
+    Some(data.join("litecord").join("install-path"))
+}
+
+/// The new program's name while it is copied in, beside the old one.
+#[cfg(target_os = "linux")]
+fn staged_program(exe: &Path) -> PathBuf {
+    exe.with_file_name(".litecord.new")
+}
+
+/// Unpacks the release's .tar.gz and renames its program over `exe`. The
+/// running LiteCord keeps the old file open, so it carries on until it
+/// restarts.
+#[cfg(target_os = "linux")]
+fn install_tarball(file: &Path, exe: &Path, version: &str) -> Result<(), String> {
+    let unpack_failed = |e: &dyn std::fmt::Display| crate::i18n::trf("Couldn't unpack LiteCord {version} ({e})", &[("version", &version), ("e", &e)]);
+    // (Next to the download, in the update's own folder: see `work_dir`.)
+    let unpack = file.with_file_name("unpacked");
+    std::fs::create_dir(&unpack).map_err(|e| unpack_failed(&e))?;
+    let result = (|| {
+        let tar = std::process::Command::new("tar").arg("-xzf").arg(file).arg("-C").arg(&unpack).status().map_err(|e| unpack_failed(&e))?;
+        if !tar.success() {
+            return Err(unpack_failed(&tar));
+        }
+        let program = unpack.join(format!("LiteCord-{version}-linux-x86_64")).join("litecord");
+        replace_program(&program, exe).map_err(|e| crate::i18n::trf("Couldn't put LiteCord {version} in place ({e})", &[("version", &version), ("e", &e)]))
+    })();
+    let _ = std::fs::remove_dir_all(&unpack);
+    result
+}
+
+/// Copies `new` beside `exe` and renames it over it, so `exe` is always
+/// either the old program or the whole new one.
+#[cfg(target_os = "linux")]
+fn replace_program(new: &Path, exe: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let staged = staged_program(exe);
+    let copied = std::fs::copy(new, &staged).and_then(|_| std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))).and_then(|()| std::fs::rename(&staged, exe));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    copied
+}
+
+/// `app` with a dot and `what` in its name, beside it (`.LiteCord-old.app`):
+/// hidden in the Finder, and never taken for the real app.
+#[cfg(target_os = "macos")]
+fn aside_app(app: &Path, what: &str) -> PathBuf {
+    let stem = app.file_stem().map_or_else(|| "LiteCord".into(), |s| s.to_string_lossy().into_owned());
+    app.with_file_name(format!(".{stem}-{what}.app"))
+}
+
+/// Can files be made in `dir`?
+#[cfg(target_os = "macos")]
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".litecord-write-test-{}", std::process::id()));
+    let ok = std::fs::File::create(&probe).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
+/// Copies LiteCord.app out of the release's .dmg to beside `app`, then swaps
+/// the two.
+#[cfg(target_os = "macos")]
+fn install_dmg(file: &Path, app: &Path, version: &str) -> Result<(), String> {
+    use std::process::Command;
+    let unpack_failed = |e: &dyn std::fmt::Display| crate::i18n::trf("Couldn't unpack LiteCord {version} ({e})", &[("version", &version), ("e", &e)]);
+    // (Next to the download, in the update's own folder: see `work_dir`.)
+    let mount = file.with_file_name("mounted");
+    std::fs::create_dir(&mount).map_err(|e| unpack_failed(&e))?;
+    let attached = Command::new("hdiutil").arg("attach").arg(file).args(["-nobrowse", "-readonly", "-noautoopen", "-mountpoint"]).arg(&mount).output().map_err(|e| unpack_failed(&e))?;
+    if !attached.status.success() {
+        let _ = std::fs::remove_dir(&mount);
+        return Err(unpack_failed(&String::from_utf8_lossy(&attached.stderr).trim()));
+    }
+    let staged = aside_app(app, version);
+    let _ = std::fs::remove_dir_all(&staged);
+    // ditto keeps the bundle's signature, attributes and links as they are.
+    let copied = Command::new("ditto").arg(mount.join("LiteCord.app")).arg(&staged).status();
+    let detached = Command::new("hdiutil").arg("detach").arg(&mount).arg("-quiet").status();
+    if !detached.is_ok_and(|s| s.success()) {
+        let _ = Command::new("hdiutil").arg("detach").arg(&mount).args(["-quiet", "-force"]).status();
+    }
+    let _ = std::fs::remove_dir(&mount);
+    match copied {
+        Ok(s) if s.success() => {}
+        Ok(s) => {
+            let _ = std::fs::remove_dir_all(&staged);
+            return Err(unpack_failed(&s));
+        }
+        Err(e) => return Err(unpack_failed(&e)),
+    }
+    swap_app(&staged, app).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&staged);
+        crate::i18n::trf("Couldn't put LiteCord {version} in place ({e})", &[("version", &version), ("e", &e)])
+    })
+}
+
+/// Puts `staged` where `app` is and keeps the old app beside it until the
+/// next start (the running LiteCord is still using it). If the new one
+/// can't be moved in, the old one goes back.
+#[cfg(target_os = "macos")]
+fn swap_app(staged: &Path, app: &Path) -> std::io::Result<()> {
+    let old = aside_app(app, "old");
+    let _ = std::fs::remove_dir_all(&old);
+    std::fs::rename(app, &old)?;
+    std::fs::rename(staged, app).inspect_err(|_| {
+        let _ = std::fs::rename(&old, app);
+    })
+}
+
+/// LiteCordSetup's silent mode: it keeps the shortcuts and the settings, and
+/// moves the running program aside instead of closing it.
+#[cfg(windows)]
+fn run_installer(file: &Path, dir: &Path, version: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let result = std::process::Command::new(file)
+        .arg("/S")
+        .arg("--dir")
+        .arg(dir)
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .status();
+    match result {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(crate::i18n::trf("LiteCord {version}'s installer failed (exit code {code})", &[("version", &version), ("code", &s.code().unwrap_or(-1))])),
+        Err(e) => Err(crate::i18n::trf("Couldn't start LiteCord {version}'s installer ({e})", &[("version", &version), ("e", &e)])),
+    }
+}
+
+/// The background thread: `installed` is the running version, and the first
+/// check comes after `first`.
+fn run(status: &Mutex<Status>, wake: &Receiver<()>, ctx: &eframe::egui::Context, install: Option<&Install>, mut installed: String, first: Duration) {
+    let set = |s: Status| {
+        if let Ok(mut current) = status.lock() {
+            *current = s;
+        }
+        ctx.request_repaint();
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(60)).user_agent("LiteCord").build() else { return };
+    if let Some(install) = install {
+        install.clean_up();
+    }
+    let mut next = Instant::now() + first;
+    loop {
+        let asked = match wake.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            Ok(()) => true,
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if !asked {
+            next = Instant::now() + EVERY;
+            if !switched_on(install.is_some()) {
+                continue;
+            }
+        }
+        let Some(install) = install else {
+            // Only look: nothing is put over a copy that wasn't installed.
+            let out = status.lock().ok().and_then(|s| if let Status::Available(v) = &*s { Some(v.clone()) } else { None });
+            set(Status::Checking);
+            match runtime.block_on(latest(&client)) {
+                Ok((version, _)) if newer(&version, &installed) => {
+                    log::info!("updater: LiteCord {version} is out");
+                    set(Status::Available(version));
+                }
+                Ok(_) => set(Status::UpToDate(chrono::Local::now())),
+                // (A version found out stays out.)
+                Err(e) => {
+                    log::warn!("updater: {e}");
+                    set(out.map_or(Status::Failed(e), Status::Available));
+                }
+            }
+            continue;
+        };
+        let ready = status.lock().ok().and_then(|s| if let Status::Ready(v) = &*s { Some(v.clone()) } else { None });
+        set(Status::Checking);
+        match runtime.block_on(update(&client, install, &installed, &set)) {
+            Ok(Some(version)) => {
+                log::info!("updater: LiteCord {version} is installed and starts next time");
+                installed = version.clone();
+                set(Status::Ready(version));
+            }
+            // (An update that is ready stays ready.)
+            Ok(None) => set(ready.map_or_else(|| Status::UpToDate(chrono::Local::now()), Status::Ready)),
+            Err(e) => {
+                log::warn!("updater: {e}");
+                set(ready.map_or(Status::Failed(e), Status::Ready));
+            }
+        }
+    }
+}
+
+/// The files a release updates each system from: the Windows installer,
+/// the Linux archive and the macOS disk image.
+fn release_files(version: &str) -> [String; 3] {
+    [format!("LiteCordSetup-{version}.exe"), format!("LiteCord-{version}-linux-x86_64.tar.gz"), format!("LiteCord-{version}-macos-universal.dmg")]
+}
+
+/// The release a `/releases/tag/<tag>` page is for, with every system's
+/// download, checksum and signature where releases keep them (each download
+/// is still checked against its checksum and signature).
+fn release_at(page: &str) -> Option<serde_json::Value> {
+    let tag = page.strip_prefix(RELEASES_PAGE)?.strip_prefix("/tag/")?.split(['?', '#']).next().filter(|t| !t.is_empty() && !t.contains('/'))?;
+    let asset = |name: String| serde_json::json!({ "name": name, "browser_download_url": format!("{DOWNLOADS}{tag}/{name}"), "size": 0 });
+    let assets: Vec<serde_json::Value> = release_files(tag.trim_start_matches('v')).into_iter().flat_map(|file| [asset(format!("{file}.sha256")), asset(format!("{file}.sig")), asset(file)]).collect();
+    Some(serde_json::json!({ "tag_name": tag, "assets": assets }))
+}
+
+/// What an installer's signature covers: its version and its SHA-256
+/// (lowercase hex), so a signed installer can't be published again as
+/// another version. `litecord-sign` signs the same text.
+fn update_message(version: &str, sha256: &str) -> String {
+    format!("LiteCordSetup {version} {sha256}")
+}
+
+/// Whether `signature` (a `.sig` file: 128 hex digits) is `key`'s signature
+/// of `version`'s installer with this SHA-256.
+fn signed_by(key: Option<&[u8; 32]>, version: &str, sha256: &str, signature: &str) -> bool {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let Some(key) = key else { return false };
+    let signature = signature.trim();
+    if signature.len() != 128 || !signature.is_ascii() {
+        return false;
+    }
+    let mut bytes = [0u8; 64];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        let Ok(b) = u8::from_str_radix(&signature[i * 2..i * 2 + 2], 16) else { return false };
+        *byte = b;
+    }
+    let Ok(key) = VerifyingKey::from_bytes(key) else { return false };
+    key.verify_strict(update_message(version, sha256).as_bytes(), &Signature::from_bytes(&bytes)).is_ok()
+}
+
+/// The latest release's version, and GitHub's description of it.
+async fn latest(client: &reqwest::Client) -> Result<(String, serde_json::Value), String> {
+    let offline = |e: reqwest::Error| crate::i18n::trf("Couldn't reach GitHub ({e})", &[("e", &e)]);
+    let answer = client.get(LATEST).header("Accept", "application/vnd.github+json").send().await.map_err(offline)?;
+    let release: serde_json::Value = if matches!(answer.status().as_u16(), 403 | 429) {
+        log::info!("updater: GitHub's API allowance is used up, reading the release page instead");
+        let page = client.get(LATEST_PAGE).send().await.and_then(|r| r.error_for_status()).map_err(offline)?;
+        release_at(page.url().as_str()).ok_or_else(|| crate::i18n::tr("GitHub's answer had no version in it").to_string())?
+    } else {
+        answer.error_for_status().map_err(offline)?.json().await.map_err(offline)?
+    };
+    let version = release["tag_name"].as_str().map(|t| t.trim_start_matches('v').to_string()).ok_or_else(|| crate::i18n::tr("GitHub's answer had no version in it").to_string())?;
+    Ok((version, release))
+}
+
+/// Install the latest release if it is newer than `installed`: its version
+/// when it was.
+async fn update(client: &reqwest::Client, install: &Install, installed: &str, set: &impl Fn(Status)) -> Result<Option<String>, String> {
+    let (version, release) = latest(client).await?;
+    if !newer(&version, installed) {
+        return Ok(None);
+    }
+    let name = install.asset(&version);
+    let asset = |file: &str| {
+        release["assets"].as_array().into_iter().flatten().find(|a| a["name"] == file).and_then(|a| Some((a["browser_download_url"].as_str()?.to_string(), a["size"].as_u64().unwrap_or(0))))
+    };
+    let (Some((url, size)), Some((sum_url, _))) = (asset(&name), asset(&format!("{name}.sha256"))) else {
+        let missing = if cfg!(windows) { "LiteCord {version} has no Windows installer yet" } else { "LiteCord {version} has no download for this system yet" };
+        return Err(crate::i18n::trf(missing, &[("version", &version)]));
+    };
+    let unsigned = if cfg!(windows) { "LiteCord {version}'s installer isn't signed" } else { "LiteCord {version}'s download isn't signed" };
+    let Some((sig_url, _)) = asset(&format!("{name}.sig")) else {
+        return Err(crate::i18n::trf(unsigned, &[("version", &version)]));
+    };
+    if !url.starts_with(DOWNLOADS) || !sum_url.starts_with(DOWNLOADS) || !sig_url.starts_with(DOWNLOADS) {
+        let elsewhere = if cfg!(windows) { "LiteCord {version}'s installer isn't on LiteCord's release page" } else { "LiteCord {version}'s download isn't on LiteCord's release page" };
+        return Err(crate::i18n::trf(elsewhere, &[("version", &version)]));
+    }
+    let failed = |e: reqwest::Error| crate::i18n::trf("Couldn't download LiteCord {version} ({e})", &[("version", &version), ("e", &e)]);
+    let sums = client.get(&sum_url).send().await.and_then(|r| r.error_for_status()).map_err(failed)?.text().await.map_err(failed)?;
+    let expected = sums.split_whitespace().next().filter(|h| h.len() == 64).ok_or_else(|| crate::i18n::trf("LiteCord {version}'s checksum file is unreadable", &[("version", &version)]))?.to_ascii_lowercase();
+    let signature = client.get(&sig_url).send().await.and_then(|r| r.error_for_status()).map_err(failed)?.text().await.map_err(failed)?;
+    // (Checked before downloading too: an unsigned release isn't downloaded at all.)
+    if !signed_by(UPDATE_KEY.as_ref(), &version, &expected, &signature) {
+        log::warn!("updater: LiteCord {version}'s {name} isn't signed with LiteCord's update key; not installed");
+        return Err(crate::i18n::trf(unsigned, &[("version", &version)]));
+    }
+
+    log::info!("updater: downloading LiteCord {version}");
+    let work = work_dir().map_err(|e| crate::i18n::trf("Couldn't save the download ({e})", &[("e", &e)]))?;
+    let file = work.join(&name);
+    let mut response = client.get(&url).timeout(Duration::from_secs(30 * 60)).send().await.and_then(|r| r.error_for_status()).map_err(failed)?;
+    let total = response.content_length().unwrap_or(size);
+    let downloaded = async {
+        use sha2::Digest;
+        use std::io::Write;
+        let mut out = std::fs::File::create(&file).map_err(|e| crate::i18n::trf("Couldn't save the download ({e})", &[("e", &e)]))?;
+        let mut hash = sha2::Sha256::new();
+        let mut done = 0u64;
+        let mut shown = u64::MAX;
+        while let Some(chunk) = response.chunk().await.map_err(failed)? {
+            out.write_all(&chunk).map_err(|e| crate::i18n::trf("Couldn't save the download ({e})", &[("e", &e)]))?;
+            hash.update(&chunk);
+            done += chunk.len() as u64;
+            // (The page shows whole percents: no repaint for less.)
+            let percent = done * 100 / total.max(1);
+            if percent != shown {
+                shown = percent;
+                set(Status::Downloading { version: version.clone(), done, total });
+            }
+        }
+        out.flush().map_err(|e| crate::i18n::trf("Couldn't save the download ({e})", &[("e", &e)]))?;
+        let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        // `expected` is what the signature covers.
+        if got == expected && signed_by(UPDATE_KEY.as_ref(), &version, &got, &signature) {
+            Ok(())
+        } else {
+            Err(crate::i18n::trf("LiteCord {version}'s download was damaged (its checksum doesn't match)", &[("version", &version)]))
+        }
+    }
+    .await;
+    if let Err(e) = downloaded {
+        let _ = std::fs::remove_dir_all(&work);
+        return Err(e);
+    }
+
+    set(Status::Installing(version.clone()));
+    log::info!("updater: installing LiteCord {version}");
+    let result = install.install(&file, &version);
+    let _ = std::fs::remove_dir_all(&work);
+    result.map(|()| Some(version))
+}
+
+/// A new folder for one update's download and unpacking, which only this
+/// user can open, removed once the update is in. Its name is random and it
+/// is made new, never reused: on Linux the temporary folder is shared by
+/// everyone on the computer, and a fixed name there could be made
+/// beforehand by someone else, who could then change the program between
+/// its check and its install.
+fn work_dir() -> std::io::Result<PathBuf> {
+    use rand::Rng;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let base = std::env::temp_dir();
+    let mut tries = 0;
+    loop {
+        let dir = base.join(format!("litecord-update-{:016x}", rand::thread_rng().gen::<u64>()));
+        // (`create`, not `create_all`: it fails on anything already there,
+        // a link included.)
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 3 => tries += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Is version `a` newer than `b`? ("0.10.0" is newer than "0.9.2".)
+fn newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(|p| p.trim().parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let (mut a, mut b) = (parts(a), parts(b));
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    a > b
+}
+
+/// This copy's switch: automatic updates for an installed copy, else
+/// "Check for new versions".
+fn switched_on(installed: bool) -> bool {
+    if installed {
+        enabled()
+    } else {
+        notice_file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|s| s.trim() == "1")
+    }
+}
+
+/// "Check for new versions" (a copy that wasn't installed): this file in the
+/// config folder, "1" = on.
+fn notice_file() -> Option<PathBuf> {
+    crate::paths::config_dir().map(|d| d.join("update-notice"))
+}
+
+fn set_notice(on: bool) {
+    let Some(file) = notice_file() else { return };
+    if let Err(e) = std::fs::write(&file, if on { "1\n" } else { "0\n" }) {
+        log::warn!("updater: couldn't save the setting ({e})");
+    }
+}
+
+#[cfg(windows)]
+fn registry_names() -> (Vec<u16>, Vec<u16>) {
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    (wide("Software\\LiteCord"), wide("AutoUpdate"))
+}
+
+/// Automatic updates are on (the installer's choice, or Settings').
+#[cfg(windows)]
+fn enabled() -> bool {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let (key, name) = registry_names();
+    let mut value = 1u32;
+    let mut size = 4u32;
+    // SAFETY: NUL-terminated names; a DWORD and its size in bytes.
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut value as *mut u32).cast(), &mut size) };
+    read != 0 || value != 0
+}
+
+#[cfg(windows)]
+fn set_enabled(on: bool) {
+    use windows_sys::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD};
+    let (key, name) = registry_names();
+    let value = u32::from(on);
+    // SAFETY: NUL-terminated names; a DWORD and its size in bytes.
+    let written = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_DWORD, (&value as *const u32).cast(), 4) };
+    if written != 0 {
+        log::warn!("updater: couldn't save the setting (error {written})");
+    }
+}
+
+/// The switch's file, in the config folder.
+#[cfg(not(windows))]
+fn switch_file() -> Option<PathBuf> {
+    crate::paths::config_dir().map(|d| d.join("auto-update"))
+}
+
+/// Automatic updates are on (unless Settings turned them off).
+#[cfg(not(windows))]
+fn enabled() -> bool {
+    switch_file().and_then(|f| std::fs::read_to_string(f).ok()).is_none_or(|s| s.trim() != "0")
+}
+
+#[cfg(not(windows))]
+fn set_enabled(on: bool) {
+    let Some(file) = switch_file() else { return };
+    if let Err(e) = std::fs::write(&file, if on { "1\n" } else { "0\n" }) {
+        log::warn!("updater: couldn't save the setting ({e})");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    /// The built-in key is a real Ed25519 public key (a typo in it would
+    /// make every update look unsigned).
+    #[test]
+    fn the_update_key_is_a_real_key() {
+        assert!(ed25519_dalek::VerifyingKey::from_bytes(&UPDATE_KEY.unwrap()).is_ok());
+    }
+
+    #[test]
+    #[ignore = "reads LiteCord's live release page; LiteCord has no public releases yet (see `repo!`)"]
+    fn the_release_page_names_the_latest_release() {
+        let r = release_at("https://github.com/heyEnvy/LiteCord/releases/tag/v1.0.0").unwrap();
+        assert_eq!(r["tag_name"], "v1.0.0");
+        let urls: Vec<&str> = r["assets"].as_array().unwrap().iter().filter_map(|a| a["browser_download_url"].as_str()).collect();
+        assert!(urls.contains(&"https://github.com/heyEnvy/LiteCord/releases/download/v1.0.0/LiteCordSetup-1.0.0.exe"));
+        assert!(urls.contains(&"https://github.com/heyEnvy/LiteCord/releases/download/v1.0.0/LiteCordSetup-1.0.0.exe.sha256"));
+        // Linux and macOS update from the same page.
+        assert!(urls.contains(&"https://github.com/heyEnvy/LiteCord/releases/download/v1.0.0/LiteCord-1.0.0-linux-x86_64.tar.gz.sig"));
+        assert!(urls.contains(&"https://github.com/heyEnvy/LiteCord/releases/download/v1.0.0/LiteCord-1.0.0-macos-universal.dmg"));
+        // (Not redirected: no tag, no release.)
+        assert!(release_at("https://github.com/heyEnvy/LiteCord/releases/latest").is_none());
+        assert!(release_at("https://example.com/releases/tag/v9").is_none());
+    }
+    use super::{newer, release_at, signed_by, update_message, work_dir, UPDATE_KEY};
+
+    #[test]
+    fn each_update_gets_a_new_folder_only_its_user_can_open() {
+        let (a, b) = (work_dir().unwrap(), work_dir().unwrap());
+        assert_ne!(a, b);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        for dir in [a, b] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_signed_text_is_the_signers() {
+        // The same text as litecord-sign's test (apps/setup/src/bin/sign.rs).
+        assert_eq!(update_message("0.4.48", "ab01"), "LiteCordSetup 0.4.48 ab01");
+    }
+
+    #[test]
+    fn only_the_update_keys_signature_of_that_version_passes() {
+        use ed25519_dalek::Signer;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let public = key.verifying_key().to_bytes();
+        let sha = "3f".repeat(32);
+        let hex = |s: ed25519_dalek::Signature| s.to_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let good = hex(key.sign(update_message("0.4.48", &sha).as_bytes()));
+        assert!(signed_by(Some(&public), "0.4.48", &sha, &good));
+        assert!(signed_by(Some(&public), "0.4.48", &sha, &format!("{good}\n")));
+        // Another version, another installer, another key, or no signature.
+        assert!(!signed_by(Some(&public), "0.4.49", &sha, &good));
+        assert!(!signed_by(Some(&public), "0.4.48", &"40".repeat(32), &good));
+        assert!(!signed_by(UPDATE_KEY.as_ref(), "0.4.48", &sha, &good));
+        assert!(!signed_by(None, "0.4.48", &sha, &good));
+        assert!(!signed_by(Some(&public), "0.4.48", &sha, ""));
+        assert!(!signed_by(Some(&public), "0.4.48", &sha, &"zz".repeat(64)));
+        assert!(!signed_by(Some(&public), "0.4.48", &sha, &"é".repeat(64)));
+    }
+
+    #[cfg(unix)]
+    use std::path::Path;
+
+    /// An empty folder of the test's own under the system's temp folder.
+    #[cfg(unix)]
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("litecord-updater-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    fn sh(cmd: &str, dir: &Path) {
+        let ok = std::process::Command::new("sh").arg("-c").arg(cmd).current_dir(dir).status().unwrap();
+        assert!(ok.success(), "{cmd}");
+    }
+
+    /// A release .tar.gz, made like package.sh makes one, replaces the
+    /// installed program (made executable) and leaves nothing behind.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_update_replaces_the_program() {
+        let dir = scratch("linux");
+        sh("mkdir -p pack/LiteCord-9.9.9-linux-x86_64 bin && printf 'new' > pack/LiteCord-9.9.9-linux-x86_64/litecord && tar -C pack -czf release.tar.gz LiteCord-9.9.9-linux-x86_64 && printf 'old' > bin/litecord", &dir);
+        let exe = dir.join("bin").join("litecord");
+        super::install_tarball(&dir.join("release.tar.gz"), &exe, "9.9.9").unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(std::fs::read_dir(dir.join("bin")).unwrap().count(), 1, "only the program is left");
+        // A damaged download leaves the program alone.
+        std::fs::write(dir.join("broken.tar.gz"), "not a tarball").unwrap();
+        assert!(super::install_tarball(&dir.join("broken.tar.gz"), &exe, "9.9.9").is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A .dmg made like package.sh makes one (LiteCord.app beside a link to
+    /// Applications) replaces the installed app; the old one stays aside
+    /// until the next start cleans it up.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_update_swaps_the_app() {
+        let dir = scratch("mac");
+        sh("mkdir -p stage/LiteCord.app/Contents/MacOS Applications/LiteCord.app/Contents/MacOS \
+            && printf 'new' > stage/LiteCord.app/Contents/MacOS/litecord \
+            && printf 'old' > Applications/LiteCord.app/Contents/MacOS/litecord \
+            && ln -s /Applications stage/Applications \
+            && hdiutil create -volname LiteCord -srcfolder stage -fs HFS+ -format UDZO release.dmg >/dev/null", &dir);
+        let app = dir.join("Applications").join("LiteCord.app");
+        let install = super::Install::Mac(app.clone());
+        install.install(&dir.join("release.dmg"), "9.9.9").unwrap();
+        assert_eq!(std::fs::read_to_string(install.exe()).unwrap(), "new");
+        let old = dir.join("Applications").join(".LiteCord-old.app");
+        assert_eq!(std::fs::read_to_string(old.join("Contents/MacOS/litecord")).unwrap(), "old");
+        install.clean_up();
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_dir(dir.join("Applications")).unwrap().count(), 1, "only LiteCord.app is left");
+        // A damaged download leaves the app alone.
+        std::fs::write(dir.join("broken.dmg"), "not a disk image").unwrap();
+        assert!(install.install(&dir.join("broken.dmg"), "9.9.9").is_err());
+        assert_eq!(std::fs::read_to_string(install.exe()).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(newer("0.4.39", "0.4.38"));
+        assert!(newer("0.10.0", "0.9.2"));
+        assert!(newer("1.0", "0.99.99"));
+        assert!(!newer("0.4.38", "0.4.38"));
+        assert!(!newer("0.4.38", "0.4.39"));
+        assert!(!newer("0.4", "0.4.0"));
+    }
+}

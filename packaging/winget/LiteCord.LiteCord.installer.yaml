@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: LiteCord.LiteCord
+PackageVersion: $version
+InstallerLocale: en-US
+InstallerType: exe
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+InstallerSwitches:
+  Silent: /S
+  SilentWithProgress: /S
+  InstallLocation: --dir "<INSTALLPATH>"
+UpgradeBehavior: install
+ProductCode: LiteCord
+ReleaseDate: $date
+AppsAndFeaturesEntries:
+- DisplayName: LiteCord
+  Publisher: LiteCord
+  DisplayVersion: $version
+  ProductCode: LiteCord
+InstallationMetadata:
+  DefaultInstallLocation: '%LOCALAPPDATA%\Programs\LiteCord'
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: Microsoft.EdgeWebView2Runtime
+MinimumOSVersion: 10.0.18362.0
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/heyEnvy/LiteCord/releases/download/v$version/LiteCordSetup-$version.exe
+  InstallerSha256: $sha256
+ManifestType: installer
+ManifestVersion: 1.28.0
