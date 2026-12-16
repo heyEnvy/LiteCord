@@ -188,9 +188,7 @@ sha256sum -c LiteCord-<version>-linux-x86_64.tar.gz.sha256
 
 ### macOS (experimental)
 
-One app for Apple Silicon and Intel Macs, macOS 11 or newer. Release 1.1.1 has no macOS build.
-The latest one is [1.0.0](https://github.com/heyEnvy/LiteCord/releases/tag/v1.0.0); a newer
-`.dmg` will come with the next release.
+One app for Apple Silicon and Intel Macs, macOS 11 or newer.
 
 1. Download `LiteCord-<version>-macos-universal.dmg`, open it and drag LiteCord into
    Applications.
