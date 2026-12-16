@@ -6,7 +6,7 @@
 
 use super::button::{Button, Size};
 use crate::app::LiteCord;
-use crate::features::Layout;
+use crate::features::{Edge, Layout};
 use crate::style::bold_font;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Frame, Id, Margin, Order, Pos2, Rect, Rangef, Sense, SidePanel, Stroke};
 
@@ -60,13 +60,25 @@ pub struct Places {
 /// The layout after `part` is dropped at `p`: on the side of the window (or
 /// of the chat, or top or bottom) the pointer is on. A list dropped on the
 /// other list's side goes on the outside of it when let go nearer the
-/// window's edge than that list's middle.
+/// window's edge than that list's middle. The server list let go in the
+/// window's top or bottom fifth becomes a row across it there.
 pub fn dropped(part: Part, p: Pos2, lay: &Layout, at: &Places) -> Layout {
     let mut l = lay.clone();
     match part {
+        Part::Servers if (p.y - at.screen.center().y).abs() > at.screen.height() * 0.3 => {
+            l.servers_across = Some(if p.y < at.screen.center().y { Edge::Top } else { Edge::Bottom });
+        }
         Part::Servers | Part::Channels => {
+            if part == Part::Servers {
+                l.servers_across = None;
+            }
             let right = p.x > at.screen.center().x;
-            let (other, other_right) = if part == Part::Servers { (at.channels.map(|r| r.x_range()), lay.channels_right) } else { (Some(at.servers.x_range()), lay.servers_right) };
+            // (A server row across the window is beside neither side.)
+            let (other, other_right) = if part == Part::Servers {
+                (at.channels.map(|r| r.x_range()), lay.channels_right)
+            } else {
+                (Some(at.servers.x_range()).filter(|_| lay.servers_across.is_none()), lay.servers_right)
+            };
             let outside = other.filter(|_| other_right == right).map(|span| if right { p.x > span.center() } else { p.x < span.center() });
             if part == Part::Servers {
                 l.servers_right = right;
@@ -90,7 +102,11 @@ pub fn dropped(part: Part, p: Pos2, lay: &Layout, at: &Places) -> Layout {
 pub fn flipped(part: Part, lay: &Layout) -> Layout {
     let mut l = lay.clone();
     match part {
-        Part::Servers => l.servers_right = !l.servers_right,
+        Part::Servers => match l.servers_across {
+            Some(Edge::Top) => l.servers_across = Some(Edge::Bottom),
+            Some(Edge::Bottom) => l.servers_across = Some(Edge::Top),
+            None => l.servers_right = !l.servers_right,
+        },
         Part::Channels => l.channels_right = !l.channels_right,
         Part::Members => l.members_left = !l.members_left,
         Part::UserPanel => l.user_panel_top = !l.user_panel_top,
@@ -108,10 +124,19 @@ pub fn landing(part: Part, rect: Rect, to: &Layout, at: &Places) -> Rect {
         Rect::from_x_y_ranges(Rangef::new(x, x + rect.width()), rect.y_range())
     };
     match part {
-        Part::Servers => {
-            let inset = at.channels.filter(|_| to.channels_first()).map_or(0.0, |c| c.width());
-            column(to.servers_right, inset)
-        }
+        Part::Servers => match to.servers_across {
+            Some(edge) => {
+                let y = if edge == Edge::Top { s.top() + super::TITLE_BAR } else { s.bottom() - super::GUILD_BAR };
+                Rect::from_min_size(pos2(s.left(), y), vec2(s.width(), super::GUILD_BAR))
+            }
+            None => {
+                let inset = at.channels.filter(|_| to.channels_first()).map_or(0.0, |c| c.width());
+                // (Coming from a row: a column under the title bar.)
+                let col = if rect.height() >= rect.width() { rect } else { Rect::from_min_max(pos2(rect.left(), s.top() + super::TITLE_BAR), pos2(rect.left() + super::GUILD_BAR, s.bottom())) };
+                let x = if to.servers_right { s.right() - inset - col.width() } else { s.left() + inset };
+                Rect::from_x_y_ranges(Rangef::new(x, x + col.width()), col.y_range())
+            }
+        },
         Part::Channels => {
             let inset = if to.lists_together() && !to.channels_outside { at.servers.width() } else { 0.0 };
             column(to.channels_right, inset)
@@ -121,8 +146,8 @@ pub fn landing(part: Part, rect: Rect, to: &Layout, at: &Places) -> Rect {
             Rect::from_x_y_ranges(Rangef::new(x, x + rect.width()), rect.y_range())
         }
         Part::UserPanel => {
-            let top = at.channels.map_or(s.top(), |c| c.top());
-            let y = if to.user_panel_top { top + 8.0 } else { s.bottom() - 8.0 - rect.height() };
+            let (top, bottom) = at.channels.map_or((s.top(), s.bottom()), |c| (c.top(), c.bottom()));
+            let y = if to.user_panel_top { top + 8.0 } else { bottom - 8.0 - rect.height() };
             Rect::from_x_y_ranges(rect.x_range(), Rangef::new(y, y + rect.height()))
         }
     }
@@ -135,8 +160,26 @@ pub fn user_panel_rect(lay: &Layout, channels: Rect, servers: Rect, screen: Rect
     let span = if lay.lists_together() { channels.union(servers) } else { channels };
     let w = (span.width() - 16.0).max(200.0);
     let x = if lay.channels_right { span.right() - 8.0 - w } else { span.left() + 8.0 };
-    let y = if lay.user_panel_top { channels.top() + 8.0 } else { screen.bottom() - 8.0 - height };
+    // (Above a server row along the window's bottom: the list's bottom.)
+    let y = if lay.user_panel_top { channels.top() + 8.0 } else { channels.bottom().min(screen.bottom()) - 8.0 - height };
     Rect::from_min_size(pos2(x, y), vec2(w, height))
+}
+
+/// A list's outline in the layout editor: it stops at the user panel over it.
+/// Only a panel that overlaps it counts: a server row along the bottom has
+/// the panel above it, beside it (trimmed to that, it was gone, so it
+/// couldn't be dragged or clicked).
+fn beside_panel(r: Rect, panel: Option<Rect>, panel_top: bool) -> Rect {
+    match panel {
+        Some(p) if p.intersects(r) => {
+            if panel_top {
+                r.with_min_y(r.top().max(p.bottom() + 4.0))
+            } else {
+                r.with_max_y(r.bottom().min(p.top() - 4.0))
+            }
+        }
+        _ => r,
+    }
 }
 
 /// `outer` without `hole`: the rects (up to four) around it.
@@ -166,19 +209,8 @@ impl LiteCord {
             let x = if lay.members_left { at.chat.left() } else { at.chat.right() - width };
             Rect::from_min_size(pos2(x, at.chat.top() + super::HEADER), vec2(width, (at.chat.height() - super::HEADER).max(0.0)))
         });
-        // The lists' outlines stop at the user panel over them.
-        let beside_panel = |r: Rect| match at.user_panel {
-            Some(p) if p.x_range().intersects(r.x_range()) => {
-                if lay.user_panel_top {
-                    r.with_min_y(r.top().max(p.bottom() + 4.0))
-                } else {
-                    r.with_max_y(r.bottom().min(p.top() - 4.0))
-                }
-            }
-            _ => r,
-        };
-        let mut parts = vec![(Part::Servers, beside_panel(at.servers))];
-        parts.extend(at.channels.map(|r| (Part::Channels, beside_panel(r))));
+        let mut parts = vec![(Part::Servers, beside_panel(at.servers, at.user_panel, lay.user_panel_top))];
+        parts.extend(at.channels.map(|r| (Part::Channels, beside_panel(r, at.user_panel, lay.user_panel_top))));
         parts.push((Part::Members, members));
         parts.extend(at.user_panel.map(|r| (Part::UserPanel, r)));
 
@@ -202,6 +234,8 @@ impl LiteCord {
                 })
                 .inner;
             let side = match (part, &lay) {
+                (Part::Servers, l) if l.servers_across == Some(Edge::Top) => "top",
+                (Part::Servers, l) if l.servers_across == Some(Edge::Bottom) => "bottom",
                 (Part::Servers, l) if l.servers_right => "right",
                 (Part::Channels, l) if l.channels_right => "right",
                 (Part::Members, l) if l.members_left => "left",
@@ -370,6 +404,46 @@ mod tests {
         let c = Rect::from_min_max(pos2(905.0, 32.0), pos2(1208.0, 800.0));
         let s = Rect::from_min_max(pos2(1208.0, 32.0), pos2(1280.0, 800.0));
         assert_eq!(user_panel_rect(&right, c, s, screen, 58.0), Rect::from_min_size(pos2(913.0, 40.0), vec2(1280.0 - 905.0 - 16.0, 58.0)));
+    }
+
+    #[test]
+    fn the_server_list_becomes_a_row_at_the_top_or_bottom() {
+        let (l, at) = (Layout::default(), places());
+        // Let go in the window's top fifth: a row under the title bar.
+        let top = dropped(Part::Servers, pos2(600.0, 100.0), &l, &at);
+        assert_eq!(top.servers_across, Some(Edge::Top));
+        assert!(!top.lists_together() && !top.channels_first());
+        assert_eq!(landing(Part::Servers, at.servers, &top, &at), Rect::from_min_size(pos2(0.0, 32.0), vec2(1280.0, 72.0)));
+        // ...or its bottom fifth: along the bottom.
+        let bottom = dropped(Part::Servers, pos2(600.0, 700.0), &l, &at);
+        assert_eq!(bottom.servers_across, Some(Edge::Bottom));
+        // A click swaps top and bottom; a drop to a side makes it a column again.
+        assert_eq!(flipped(Part::Servers, &top), bottom);
+        assert_eq!(flipped(Part::Servers, &bottom), top);
+        let row = Rect::from_min_size(pos2(0.0, 32.0), vec2(1280.0, 72.0));
+        let side = dropped(Part::Servers, pos2(1100.0, 400.0), &top, &at);
+        assert!(side.servers_across.is_none() && side.servers_right);
+        assert_eq!(landing(Part::Servers, row, &side, &at), Rect::from_min_max(pos2(1208.0, 32.0), pos2(1280.0, 800.0)));
+        // The channel list moves alone: the row is beside neither side.
+        let c = dropped(Part::Channels, pos2(20.0, 400.0), &top, &at);
+        assert!(!c.channels_right && !c.channels_outside);
+        // Over a row along the bottom, the user panel sits on the list's bottom.
+        let channels = Rect::from_min_max(pos2(0.0, 32.0), pos2(303.0, 728.0));
+        assert_eq!(user_panel_rect(&bottom, channels, at.servers, at.screen, 58.0).bottom(), 720.0);
+        // In the editor that row keeps its whole outline (the user panel is
+        // above it, not over it), so it can still be dragged and clicked; a
+        // list the panel floats over stops at the panel.
+        let panel = user_panel_rect(&bottom, channels, at.servers, at.screen, 58.0);
+        let along_bottom = Rect::from_min_max(pos2(0.0, 728.0), pos2(1280.0, 800.0));
+        assert_eq!(beside_panel(along_bottom, Some(panel), false), along_bottom);
+        assert_eq!(beside_panel(channels, Some(panel), false), channels.with_max_y(panel.top() - 4.0));
+        let below_row = Rect::from_min_max(pos2(0.0, 104.0), pos2(303.0, 800.0));
+        let panel_top = user_panel_rect(&Layout { user_panel_top: true, ..top.clone() }, below_row, at.servers, at.screen, 58.0);
+        assert_eq!(beside_panel(row, Some(panel_top), true), row);
+        // Saved as "top" / "bottom" in prefs.json, read back the same.
+        let saved = serde_json::to_value(&top).unwrap();
+        assert_eq!(saved["layout_servers_across"], "top");
+        assert_eq!(serde_json::from_value::<Layout>(saved).unwrap(), top);
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub fn chat_preview(ui: &Ui, p: &Painter, t: &Theme, card: Rect, chip: impl FnOn
         rp.set_opacity(a);
         let at = card.min + vec2(12.0, 12.0 + i as f32 * 52.0);
         let av = Rect::from_min_size(at, vec2(40.0, 40.0));
-        egui::Image::from_bytes(format!("bytes://ss-tag-{file}.png"), bytes).rounding(20.0).tint(Color32::WHITE.gamma_multiply(a)).paint_at(ui, av);
+        egui::Image::from_bytes(format!("bytes://ss-tag-{file}.png"), bytes).rounding(super::avatar_radius(av.width(), 0.0)).tint(Color32::WHITE.gamma_multiply(a)).paint_at(ui, av);
         let tx = at.x + 52.0;
         let nr = rp.text(pos2(tx, at.y + 10.0), Align2::LEFT_CENTER, name, bold_font(16.0), color);
         if i == 2 {

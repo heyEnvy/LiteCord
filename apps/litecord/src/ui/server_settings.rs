@@ -3573,7 +3573,7 @@ fn add_overwrite_popover(
                         for (id, shown, user, avatar) in members {
                             let (rect, resp) = row(ui, "Member");
                             let av = Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(22.0, 22.0));
-                            egui::Image::new(avatar.as_str()).rounding(11.0).paint_at(ui, av);
+                            egui::Image::new(avatar.as_str()).rounding(super::avatar_radius(av.width(), 0.0)).paint_at(ui, av);
                             let p = ui.painter_at(rect.shrink2(vec2(30.0, 0.0)).translate(vec2(-24.0, 0.0)));
                             let name = p.layout_no_wrap(shown.clone(), FontId::proportional(14.0), t.header_primary);
                             let name_w = name.size().x;

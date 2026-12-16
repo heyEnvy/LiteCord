@@ -1179,6 +1179,15 @@ mod tests {
     }
 
     #[test]
+    fn css_naming_only_fonts_sets_no_colours() {
+        // LiteCord keeps Discord's colour themes (Nitro gradients) unless the
+        // CSS sets a colour or picture: a QuickCSS font alone must not.
+        let t = translate(r#":root { --font-primary: "JetBrains Mono"; --font-code: "JetBrains Mono"; }"#, "ash");
+        assert!(t.palette.0.is_empty() && t.picture.is_none(), "{:?}", t.mapped);
+        assert_eq!(t.fonts.text, vec!["JetBrains Mono".to_string()]);
+    }
+
+    #[test]
     fn background_picture() {
         let pic = |css: &str| translate(css, "dark").picture;
         // On the page's background, through a variable; the later rule wins and beats a named variable.

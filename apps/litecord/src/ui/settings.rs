@@ -2461,6 +2461,14 @@ impl LiteCord {
             self.prefs.appearance.profile_themes = v;
             self.save_prefs();
         }
+        if let Some(v) = toggle_row(ui, t, "Show profile colour codes", "Profiles show the hex codes of their colours (banner, gradient); click one to copy it.", self.prefs.appearance.profile_colour_codes) {
+            self.prefs.appearance.profile_colour_codes = v;
+            self.save_prefs();
+        }
+        if let Some(v) = toggle_row(ui, t, "Square avatars", "Show everyone's profile picture as a rounded square instead of a circle.", self.prefs.appearance.square_avatars) {
+            self.prefs.appearance.square_avatars = v;
+            self.save_prefs();
+        }
         subheading(ui, t, "Zoom Level");
         note(ui, t, "Make everything in LiteCord bigger or smaller.");
         let mut zoom = ui.ctx().zoom_factor() * 100.0;
@@ -2479,8 +2487,9 @@ impl LiteCord {
         section(ui, t, 1, "UI Themes");
         note(ui, t, "Changes the look and feel of all of LiteCord. Your colour theme stays as it is.");
         let no_glass = self.see_through_unavailable();
-        let glass = super::ui_theme::GlassSettings { transparency: &mut self.prefs.appearance.glass_transparency, magnify: &mut self.prefs.appearance.dock_magnify, unfocused: &mut self.prefs.appearance.glass_unfocused, unavailable: no_glass };
-        let picked = super::ui_theme::picker(ui, t, self.prefs.appearance.ui_theme, glass);
+        let a = &mut self.prefs.appearance;
+        let glass = super::ui_theme::GlassSettings { transparency: &mut a.glass_transparency, magnify: &mut a.dock_magnify, unfocused: &mut a.glass_unfocused, blur: &mut a.glass_blur, unavailable: no_glass };
+        let picked = super::ui_theme::picker(ui, t, a.ui_theme, glass);
         if let Some(theme) = picked.theme {
             self.prefs.appearance.ui_theme = theme;
             self.save_prefs();
@@ -2493,8 +2502,15 @@ impl LiteCord {
         if picked.magnify_moved {
             super::dock::set_magnify(self.prefs.appearance.dock_magnify);
         }
-        if picked.transparency_done || picked.unfocused_changed || picked.magnify_done {
+        if picked.transparency_done || picked.unfocused_changed || picked.magnify_done || picked.blur_changed {
             self.save_prefs();
+        }
+        // (Auto contrast follows how see-through it is.)
+        if picked.transparency_done {
+            self.apply_theme();
+        }
+        if self.prefs.appearance.ui_theme.see_through() || self.theme.glass {
+            self.glass_text_settings(ui, t);
         }
         if no_glass {
             ui.add_space(8.0);
@@ -2698,6 +2714,43 @@ impl LiteCord {
         }
         if crate::ui::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed) && (style.anim != 0 || style.color == 3) {
             note(ui, t, "Reduced Motion is on (Accessibility), so the text stays still and animated colours don't move.");
+        }
+    }
+
+    /// Text over see-through panels: Auto contrast, and your own colours.
+    fn glass_text_settings(&mut self, ui: &mut Ui, t: &Theme) {
+        subheading(ui, t, "Text on see-through panels");
+        let mut changed = false;
+        if let Some(v) = toggle_row(ui, t, "Auto contrast", "Grey text gets brighter and all text gets a soft shadow, the more see-through the panels the more, so it stays readable over anything behind.", self.prefs.appearance.glass_auto_contrast) {
+            self.prefs.appearance.glass_auto_contrast = v;
+            changed = true;
+        }
+        let a = &mut self.prefs.appearance;
+        for (label, value) in [("Text colour", &mut a.glass_text_color), ("Grey text colour", &mut a.glass_grey_text_color)] {
+            ui.horizontal(|ui| {
+                ui.set_height(36.0);
+                ui.label(RichText::new(crate::i18n::tr(label)).font(crate::style::medium(16.0)).color(t.header_primary));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().interact_size = vec2(56.0, 32.0);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    // Unset: the theme's own colour, shown as it is now.
+                    let shown = if label == "Text colour" { t.text_normal } else { t.text_muted };
+                    let mut rgb = value.unwrap_or([shown.r(), shown.g(), shown.b()]);
+                    if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                        *value = Some(rgb);
+                        changed = true;
+                    }
+                    if value.is_some() && ui.add(egui::Button::new(crate::i18n::tr("Reset"))).clicked() {
+                        *value = None;
+                        changed = true;
+                    }
+                });
+            });
+        }
+        note(ui, t, "Your colours win over Auto contrast. They only apply while the panels are see-through.");
+        if changed {
+            self.save_prefs();
+            self.apply_theme();
         }
     }
 

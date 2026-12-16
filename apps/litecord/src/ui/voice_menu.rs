@@ -242,7 +242,7 @@ fn radio_row(ui: &mut Ui, t: &Theme, label: &str, selected: bool) -> egui::Respo
 /// A radio row with a second, muted line under the label when `sub` isn't
 /// empty (Discord's "Windows Default" over the device it stands for). Its
 /// tooltip is the line a long name gets cut from.
-fn radio_row_sub(ui: &mut Ui, t: &Theme, label: &str, sub: &str, selected: bool) -> egui::Response {
+pub(crate) fn radio_row_sub(ui: &mut Ui, t: &Theme, label: &str, sub: &str, selected: bool) -> egui::Response {
     let label = crate::i18n::tr(label);
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if sub.is_empty() { 36.0 } else { 52.0 }), Sense::click());
     let fg = row_bg(ui, t, row, resp.hovered());

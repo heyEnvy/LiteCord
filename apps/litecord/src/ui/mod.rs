@@ -193,15 +193,18 @@ impl LiteCord {
                             }
                         }
                     }
-                    // The layout editor (ui/layout.rs), left of them.
-                    let r = Rect::from_center_size(pos2(x - 14.0, bar.center().y), vec2(28.0, 24.0));
-                    x -= 32.0;
+                    // The layout editor (ui/layout.rs), left of them: a pen and
+                    // "Layout" on a tile of its own, so it's easy to find.
+                    let label = ui.painter().layout_no_wrap(crate::i18n::tr("Layout").to_string(), crate::style::medium(13.0), Color32::WHITE);
+                    let w = 10.0 + 16.0 + 6.0 + label.size().x + 12.0;
+                    let r = Rect::from_min_max(pos2(x - w, bar.center().y - 13.0), pos2(x, bar.center().y + 13.0));
+                    x -= w + 4.0;
                     let b = ui.interact(r, egui::Id::new("title_layout"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                     let active = self.layout_editing;
-                    if b.hovered() || active {
-                        ui.painter().rect_filled(r, 4.0, t.bg_hover);
-                    }
-                    paint_layout_glyph(ui.painter(), ui.painter().round_pos_to_pixels(r.center()), if b.hovered() || active { t.header_primary } else { t.interactive_normal });
+                    let (fill, ink) = if active { (t.accent, Color32::WHITE) } else if b.hovered() { (t.bg_hover, t.header_primary) } else { (crate::style::rgba(151, 151, 159, 40), t.header_primary) };
+                    ui.painter().rect_filled(r, 6.0, fill);
+                    ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, icon::EDIT, icon_font(16.0), ink);
+                    ui.painter().galley_with_override_text_color(pos2(r.left() + 32.0, r.center().y - label.size().y / 2.0), label, ink);
                     a11y(&b, egui::WidgetType::Button, crate::i18n::tr("Edit Layout"));
                     if b.on_hover_text(crate::i18n::tr(if active { "Done Editing Layout" } else { "Edit Layout" })).clicked() {
                         self.layout_editing = !active;
@@ -274,8 +277,7 @@ impl LiteCord {
                     toggle_list = b.on_hover_text(crate::i18n::tr(if hidden { "Show Channel List" } else { "Hide Channel List" })).clicked();
                 }
                 if toggle_list {
-                    self.prefs.window.hide_channel_list = !self.prefs.window.hide_channel_list;
-                    crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
+                    self.toggle_channel_list();
                 }
                 if let Some(fwd) = nav {
                     self.navigate_history(fwd);
@@ -379,7 +381,7 @@ impl LiteCord {
         if lay.channels_first() {
             sidebar = self.channel_column(ctx, lay.channels_right);
         }
-        let servers = self.server_columns(ctx, lay.servers_right);
+        let servers = self.server_columns(ctx, &lay);
         // A Discover preview opened once it arrives, or left for elsewhere.
         self.discover_tick();
         // Notices sit above the channel list and chat, beside the server list.
@@ -524,10 +526,34 @@ impl LiteCord {
 
     /// The server list, and BetterFolders' column of open folders beside it
     /// (toward the chat): the span the two take.
-    fn server_columns(&mut self, ctx: &egui::Context, right: bool) -> Rect {
+    fn server_columns(&mut self, ctx: &egui::Context, lay: &crate::features::Layout) -> Rect {
         let t = self.theme.clone();
         let fill = |c: Color32| t.page(c);
         let start = std::time::Instant::now();
+        sidebar::set_rail_across(lay.servers_across, lay.servers_right);
+        // Across the window's top or bottom: a row, its folders opening in
+        // the row (no BetterFolders column). Added before the side panels,
+        // it spans the window's width.
+        if let Some(edge) = lay.servers_across {
+            let panel = match edge {
+                crate::features::Edge::Top => TopBottomPanel::top("guild_bar"),
+                crate::features::Edge::Bottom => TopBottomPanel::bottom("guild_bar"),
+            };
+            let rect = panel
+                .exact_height(GUILD_BAR)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::none().fill(fill(t.bg_tertiary)))
+                .show(ctx, |ui| {
+                    paint_theme_surface(ctx, ui.painter(), ui.max_rect(), 0.0, surface::FRAME, &t);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| self.guild_bar(ui));
+                })
+                .response
+                .rect;
+            self.perf.add("servers", start);
+            return rect;
+        }
+        let right = lay.servers_right;
         let mut span = layout::side_panel(right, "guild_bar")
             .exact_width(GUILD_BAR)
             .resizable(false)
@@ -597,10 +623,21 @@ impl LiteCord {
     /// The channel list, on the chat's `right` or left: the rect it takes
     /// (None while it's hidden from the title bar).
     fn channel_column(&mut self, ctx: &egui::Context, right: bool) -> Option<Rect> {
+        let t = self.theme.clone();
         if self.prefs.window.hide_channel_list {
+            // A strip in its place: a click brings it back.
+            let shown = layout::side_panel(right, "channel_peek")
+                .exact_width(PEEK)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::none().fill(t.page(t.bg_secondary)))
+                .show(ctx, |ui| peek_strip(ui, &t, !right, "Show Channel List"))
+                .inner;
+            if shown {
+                self.toggle_channel_list();
+            }
             return None;
         }
-        let t = self.theme.clone();
         let start = std::time::Instant::now();
         // Like Discord's, the channel list's edge by the chat drags (the
         // whole sidebar 264–432 wide); the width is remembered.
@@ -641,7 +678,17 @@ impl LiteCord {
             crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
         }
         self.perf.add("sidebar", start);
+        if hide_tab(ctx, &t, "channel_list_tab", rect, !right, "Hide Channel List") {
+            self.toggle_channel_list();
+        }
         Some(rect)
+    }
+
+    /// Hides or shows the channel list (the server list stays), from the
+    /// title bar or the list's own tab.
+    fn toggle_channel_list(&mut self) {
+        self.prefs.window.hide_channel_list = !self.prefs.window.hide_channel_list;
+        crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
     }
 
     /// The refreshed layout's content panel: a hairline border around what's
@@ -651,24 +698,33 @@ impl LiteCord {
     fn content_frame(&self, ctx: &egui::Context, lay: &crate::features::Layout, servers: Rect, top: f32, inner_list: Option<Rect>, notice: bool, panel: Option<Rect>) {
         let t = &self.theme;
         let screen = ctx.screen_rect();
-        let content = if lay.servers_right {
-            Rect::from_min_max(pos2(screen.left() - 2.0, top), pos2(servers.left(), screen.bottom() + 2.0))
-        } else {
-            Rect::from_min_max(pos2(servers.right(), top), screen.max + vec2(2.0, 2.0))
+        use crate::features::Edge;
+        // (Across the window, the server row's edge is the frame's.)
+        let content = match lay.servers_across {
+            Some(Edge::Top) => Rect::from_min_max(pos2(screen.left() - 2.0, top), screen.max + vec2(2.0, 2.0)),
+            Some(Edge::Bottom) => Rect::from_min_max(pos2(screen.left() - 2.0, top), pos2(screen.right() + 2.0, servers.top())),
+            None if lay.servers_right => Rect::from_min_max(pos2(screen.left() - 2.0, top), pos2(servers.left(), screen.bottom() + 2.0)),
+            None => Rect::from_min_max(pos2(servers.right(), top), screen.max + vec2(2.0, 2.0)),
         };
         let border = Stroke::new(1.0_f32, t.border_subtle);
         let mut shapes = Vec::new();
         if notice {
             // Under a notice (Discord): square corners, and the line under the
             // notice runs along the channel list only.
-            let edge = if lay.servers_right { content.right() - 0.5 } else { content.left() + 0.5 };
-            shapes.push(egui::Shape::line_segment([pos2(edge, content.top()), pos2(edge, content.bottom())], border));
+            if lay.servers_across.is_none() {
+                let edge = if lay.servers_right { content.right() - 0.5 } else { content.left() + 0.5 };
+                shapes.push(egui::Shape::line_segment([pos2(edge, content.top()), pos2(edge, content.bottom())], border));
+            }
             if let Some(list) = inner_list {
                 let y = content.top() + 0.5;
                 shapes.push(egui::Shape::line_segment([pos2(list.left(), y), pos2(list.right(), y)], border));
             }
         } else {
-            let round = if lay.servers_right { egui::Rounding { ne: 8.0, ..Default::default() } } else { egui::Rounding { nw: 8.0, ..Default::default() } };
+            let round = match lay.servers_across {
+                Some(_) => egui::Rounding::ZERO,
+                None if lay.servers_right => egui::Rounding { ne: 8.0, ..Default::default() },
+                None => egui::Rounding { nw: 8.0, ..Default::default() },
+            };
             shapes.push(egui::Shape::rect_stroke(content, round, border));
         }
         // Not over the floating user panel (nor between it and the window's
@@ -764,6 +820,37 @@ impl LiteCord {
         } else {
             None
         };
+        // What can show here, shown: its tab by the chat hides it. Hidden: a
+        // strip in its place brings it back.
+        let flag = if group.is_some() {
+            Some(&mut self.show_group_members)
+        } else if in_guild_text {
+            Some(&mut self.show_members)
+        } else if self.dm_recipient().is_some() && dm_profile_fits(&ctx) {
+            Some(&mut self.show_dm_profile)
+        } else {
+            None
+        };
+        if let Some(flag) = flag {
+            let tip = if group.is_some() || in_guild_text { "Member List" } else { "User Profile" };
+            let clicked = match shown.map(|(_, r)| r).or(self.aside_rect).filter(|_| *flag) {
+                Some(rect) => hide_tab(&ctx, &t, "member_list_tab", rect, left, &format!("Hide {tip}")),
+                None if !*flag => layout::side_panel(!left, "members_peek")
+                    .exact_width(PEEK)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .frame(Frame::none().fill(t.page(t.bg_primary)))
+                    .show_inside(ui, |ui| peek_strip(ui, &t, left, &format!("Show {tip}")))
+                    .inner,
+                None => false,
+            };
+            if clicked {
+                *flag = !*flag;
+                if *flag && tip == "Member List" {
+                    motion::start(&ctx, members_slide());
+                }
+            }
+        }
         // A member list resized in the layout editor: saved when let go.
         if let Some((id, rect)) = shown {
             self.aside_rect = Some(rect);
@@ -933,17 +1020,6 @@ fn slid_in<R>(ui: &mut Ui, dx: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     r
 }
 
-/// The layout editor's glyph: a window split into three columns (painted,
-/// like the caption glyphs, so every platform has it).
-fn paint_layout_glyph(p: &egui::Painter, m: egui::Pos2, c: Color32) {
-    let stroke = Stroke::new(1.5_f32, c);
-    let r = Rect::from_center_size(m, vec2(16.0, 13.0));
-    p.rect_stroke(r, 2.0, stroke);
-    for x in [r.left() + 4.5, r.right() - 5.0] {
-        p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], stroke);
-    }
-}
-
 /// A title bar button's glyph (`cmd` 0 close, 1 maximize or restore, 2
 /// minimize), centred on `m`. Painted rather than typed on every platform:
 /// Segoe's caption glyphs exist only on Windows. The shapes are Segoe Fluent
@@ -1029,6 +1105,28 @@ pub fn dense(h: f32) -> f32 {
 }
 /// Appearance → other people's profiles in their own colours.
 pub static PROFILE_THEMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Appearance → avatars as rounded squares.
+pub static SQUARE_AVATARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The corner radius of an avatar `size` wide grown by `grow` (a ring or
+/// cut-out around it): round, or a rounded square with square avatars on.
+pub fn avatar_radius(size: f32, grow: f32) -> f32 {
+    if SQUARE_AVATARS.load(std::sync::atomic::Ordering::Relaxed) {
+        (size * 0.12 + grow).max(0.0)
+    } else {
+        size / 2.0 + grow
+    }
+}
+
+/// An avatar-shaped fill `grow` px out from `av` (a ring, cut-out or shade).
+pub fn avatar_fill(p: &egui::Painter, av: Rect, grow: f32, color: Color32) {
+    p.rect_filled(av.expand(grow), avatar_radius(av.width(), grow), color);
+}
+
+/// An avatar-shaped outline `grow` px out from `av` (a speaking ring).
+pub fn avatar_stroke(p: &egui::Painter, av: Rect, grow: f32, stroke: Stroke) {
+    p.rect_stroke(av.expand(grow), avatar_radius(av.width(), grow), stroke);
+}
 /// Streamer Mode is hiding invite links.
 pub static HIDE_INVITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The "ALT" tag on pictures with a description.
@@ -2375,13 +2473,14 @@ pub fn paint_tag_chip(ui: &Ui, painter: &egui::Painter, left: f32, y: f32, tag: 
     w
 }
 
-/// Round avatar (image if available, otherwise a coloured initial).
+/// An avatar (image if available, otherwise a coloured initial): round, or
+/// square with Appearance → Square avatars.
 pub fn paint_avatar(ui: &Ui, rect: Rect, url: Option<String>, name: &str) {
-    let r = rect.width() / 2.0;
+    let r = avatar_radius(rect.width(), 0.0);
     match url {
         Some(url) => egui::Image::new(url).texture_options(SMOOTH).rounding(r).paint_at(ui, rect),
         None => {
-            ui.painter().circle_filled(rect.center(), r, color_for(name));
+            ui.painter().rect_filled(rect, r, color_for(name));
             let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
             ui.painter().text(
                 rect.center(),
@@ -2937,6 +3036,51 @@ pub fn modal_border(t: &Theme) -> Color32 {
 /// 1132 px wide (`window.innerWidth >= 1132` in its web app).
 pub fn dm_profile_fits(ctx: &egui::Context) -> bool {
     ctx.screen_rect().width() >= 1132.0
+}
+
+/// How wide the strip a hidden channel or member list leaves is.
+const PEEK: f32 = 14.0;
+
+/// A chevron at `c` pointing right (`right`) or left.
+fn chevron(p: &egui::Painter, c: egui::Pos2, right: bool, color: Color32) {
+    let d = if right { 2.5 } else { -2.5 };
+    p.add(egui::Shape::line(vec![pos2(c.x - d, c.y - 5.0), pos2(c.x + d, c.y), pos2(c.x - d, c.y + 5.0)], Stroke::new(1.75_f32, color)));
+}
+
+/// A hidden side panel's strip: all of it a button that brings the panel
+/// back, its tab halfway down with a chevron the way the panel comes out
+/// (`toward_right`). True when clicked.
+fn peek_strip(ui: &mut Ui, t: &Theme, toward_right: bool, tip: &str) -> bool {
+    let r = ui.max_rect();
+    let resp = ui.interact(r, ui.id().with("peek"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(crate::i18n::tr(tip));
+    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let tab = Rect::from_center_size(r.center(), vec2(PEEK - 4.0, 44.0));
+    ui.painter().rect_filled(tab, 5.0, crate::style::rgba(151, 151, 159, 56).lerp_to_gamma(t.accent, hover));
+    chevron(ui.painter(), tab.center(), toward_right, t.header_primary.lerp_to_gamma(Color32::WHITE, hover));
+    ui.advance_cursor_after_rect(r);
+    resp.clicked()
+}
+
+/// The tab on a shown side panel's edge by the chat that hides it: inside
+/// the panel (`rect`), on its right edge (`inner_right`) or left, halfway
+/// down, its chevron the way the panel goes. True when clicked.
+fn hide_tab(ctx: &egui::Context, t: &Theme, id: &str, rect: Rect, inner_right: bool, tip: &str) -> bool {
+    let size = vec2(PEEK - 2.0, 44.0);
+    let x = if inner_right { rect.right() - size.x } else { rect.left() };
+    let at = pos2(x, rect.center().y - size.y / 2.0);
+    egui::Area::new(egui::Id::new(id))
+        .order(Order::Middle)
+        .fixed_pos(at)
+        .show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+            let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(crate::i18n::tr(tip));
+            let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+            let round = if inner_right { egui::Rounding { nw: 6.0, sw: 6.0, ..Default::default() } } else { egui::Rounding { ne: 6.0, se: 6.0, ..Default::default() } };
+            ui.painter().rect_filled(r, round, crate::style::rgba(151, 151, 159, 56).lerp_to_gamma(t.accent, hover));
+            chevron(ui.painter(), r.center(), !inner_right, t.header_primary.lerp_to_gamma(Color32::WHITE, hover));
+            resp.clicked()
+        })
+        .inner
 }
 
 #[cfg(test)]

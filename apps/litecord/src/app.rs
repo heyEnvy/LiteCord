@@ -613,7 +613,7 @@ pub struct LiteCord {
     /// The see-through window last asked for (wanted, dark tint, stays
     /// see-through unfocused), so the system is asked again only when one
     /// of them changes.
-    backdrop_asked: Option<(bool, bool, bool)>,
+    backdrop_asked: Option<(bool, bool, bool, crate::features::GlassBlur)>,
     /// What `backdrop::set` works on: the window (Windows) or its content
     /// view (macOS); 0 until the first frame.
     backdrop_handle: isize,
@@ -3515,6 +3515,24 @@ impl LiteCord {
         self.profiles.trim(PROFILES_KEPT, |key| shown.contains(&Some(key.0)));
     }
 
+    /// Profiles of people whose roles or nickname LiteCord just saw change (a
+    /// role event, the member list, a message): one on screen is asked for
+    /// again, kept until the answer; the rest go, fetched when next shown.
+    fn refresh_changed_members(&mut self) {
+        if self.store.members_changed.is_empty() {
+            return;
+        }
+        let shown = [self.store.me_id(), self.profile.as_ref().map(|p| p.user.id), self.full_profile.as_ref().map(|p| p.user.id)];
+        for (guild, user) in std::mem::take(&mut self.store.members_changed) {
+            let key = (user, Some(guild));
+            if shown.contains(&Some(user)) && self.profiles.get(&key).is_some() {
+                self.profiles.refresh(&key);
+            } else {
+                self.profiles.forget(&key);
+            }
+        }
+    }
+
     /// Fetch this profile now, unless it's known or already asked for (with
     /// any hovered ones waiting for the end of the frame).
     pub fn want_profile(&mut self, user: Id, guild: Option<Id>) {
@@ -4006,35 +4024,41 @@ impl LiteCord {
     pub fn apply_theme(&mut self) {
         let base = if self.rencord.theme.base.is_empty() { "dark".to_string() } else { self.rencord.theme.base.clone() };
         let css = format!("{}\n{}", self.theme_css, self.rencord.theme.quick_css);
-        if css.trim().is_empty() {
-            self.theme = Theme::preset(&base);
-            self.theme_report = None;
-            // The Nitro colour theme: LiteCord's own pick (Settings → Appearance),
-            // else your account's (a Discord preset or your custom gradient).
-            let account_preset = self.client_theme.preset.and_then(crate::style::gradient_preset);
-            let preset = match self.prefs.appearance.theme_color.as_deref() {
-                Some(c) => c.strip_prefix("preset:").and_then(|id| id.parse().ok()).and_then(crate::style::gradient_preset),
-                None => account_preset,
-            };
-            let colors: Vec<egui::Color32> = self.client_theme.colors.iter().filter_map(|c| crate::style::parse_hex(c)).collect();
-            if let Some(p) = preset {
-                // Light presets use Discord's light theme.
-                let base = if p.light { "light" } else { base.as_str() };
-                self.theme = Theme::preset(base).with_preset(p);
-            } else if self.prefs.appearance.theme_color.as_deref() == Some(crate::rgb::CHOICE) {
-                let phase = self.rgb.phase();
-                self.theme = self.theme.clone().with_turning_theme(&crate::rgb::gradient(phase), crate::rgb::accent(phase), crate::rgb::ANGLE, crate::rgb::BASE_MIX);
-            } else if self.prefs.appearance.theme_color.is_none() && !colors.is_empty() {
-                // (Without a base mix in the settings: 85, what Discord gives this theme.)
-                self.theme = self.theme.clone().with_client_theme(&colors, self.client_theme.angle, self.client_theme.base_mix.unwrap_or(85.0));
+        // A theme made only for Discord's Midnight builds on its black: Onyx.
+        let css_base = if rencord::theme::made_for_midnight(&self.theme_css) { "onyx".to_string() } else { base.clone() };
+        let report = (!css.trim().is_empty()).then(|| rencord::theme::translate(&css, &css_base));
+        // CSS that sets no colours or picture (QuickCSS naming only a font)
+        // leaves the colours to the base and Discord's colour themes.
+        match report {
+            Some(report) if !report.palette.0.is_empty() || report.picture.is_some() => {
+                self.theme = Theme::from_palette(&css_base, &report.palette);
+                self.theme.picture = report.picture.clone();
+                self.theme_report = Some(report);
             }
-        } else {
-            // A theme made only for Discord's Midnight builds on its black: Onyx.
-            let base = if rencord::theme::made_for_midnight(&self.theme_css) { "onyx".to_string() } else { base };
-            let report = rencord::theme::translate(&css, &base);
-            self.theme = Theme::from_palette(&base, &report.palette);
-            self.theme.picture = report.picture.clone();
-            self.theme_report = Some(report);
+            report => {
+                self.theme = Theme::preset(&base);
+                // (Kept for the fonts it names, and the Themes page's report.)
+                self.theme_report = report;
+                // The Nitro colour theme: LiteCord's own pick (Settings → Appearance),
+                // else your account's (a Discord preset or your custom gradient).
+                let account_preset = self.client_theme.preset.and_then(crate::style::gradient_preset);
+                let preset = match self.prefs.appearance.theme_color.as_deref() {
+                    Some(c) => c.strip_prefix("preset:").and_then(|id| id.parse().ok()).and_then(crate::style::gradient_preset),
+                    None => account_preset,
+                };
+                let colors: Vec<egui::Color32> = self.client_theme.colors.iter().filter_map(|c| crate::style::parse_hex(c)).collect();
+                if let Some(p) = preset {
+                    // Light presets use Discord's light theme.
+                    let base = if p.light { "light" } else { base.as_str() };
+                    self.theme = Theme::preset(base).with_preset(p);
+                } else if self.prefs.appearance.theme_color.as_deref() == Some(crate::rgb::CHOICE) {
+                    let phase = self.rgb.phase();
+                    self.theme = self.theme.clone().with_turning_theme(&crate::rgb::gradient(phase), crate::rgb::accent(phase), crate::rgb::ANGLE, crate::rgb::BASE_MIX);
+                } else if self.prefs.appearance.theme_color.is_none() && !colors.is_empty() {
+                    // (Without a base mix in the settings: 85, what Discord gives this theme.)
+                    self.theme = self.theme.clone().with_client_theme(&colors, self.client_theme.angle, self.client_theme.base_mix.unwrap_or(85.0));
+                }
+            }
         }
         if self.prefs.accessibility.saturation < 0.995 {
             self.theme = self.theme.clone().saturated(self.prefs.accessibility.saturation);
@@ -4043,6 +4067,11 @@ impl LiteCord {
         crate::ui::dock::set_magnify(self.prefs.appearance.dock_magnify);
         self.theme.glass = self.see_through || (self.picture_shown && self.theme.picture.is_some());
         self.theme.glass_clear = self.glass_clear();
+        if self.theme.glass {
+            let a = &self.prefs.appearance;
+            let rgb = |c: Option<[u8; 3]>| c.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
+            self.theme = self.theme.clone().glass_text(a.glass_auto_contrast, rgb(a.glass_text_color), rgb(a.glass_grey_text_color));
+        }
         if if self.prefs.accessibility.contrast_sync { crate::tray::system_high_contrast() } else { self.prefs.accessibility.high_contrast } {
             self.theme = self.theme.clone().high_contrast();
         }
@@ -4272,12 +4301,13 @@ impl LiteCord {
     /// or dark (the backdrop's tint follows them) or it is asked to stay
     /// see-through while another window is active.
     fn sync_backdrop(&mut self) {
-        let asked = (self.prefs.appearance.ui_theme.see_through(), !self.theme.light, self.prefs.appearance.glass_unfocused);
+        let a = &self.prefs.appearance;
+        let asked = (a.ui_theme.see_through(), !self.theme.light, a.glass_unfocused, a.glass_blur);
         if self.backdrop_handle == 0 || self.backdrop_asked == Some(asked) {
             return;
         }
         self.backdrop_asked = Some(asked);
-        let on = crate::backdrop::set(self.backdrop_handle, asked.0, asked.1, asked.2);
+        let on = crate::backdrop::set(self.backdrop_handle, asked.0, asked.1, asked.2, asked.3);
         if let Some(why) = crate::backdrop::windows_draws_solid().filter(|_| on) {
             log::warn!("see-through window: Windows draws it solid: {why}");
         }
@@ -4305,7 +4335,7 @@ impl LiteCord {
 
     /// The UI theme asks for a see-through window this system can't make.
     pub(crate) fn see_through_unavailable(&self) -> bool {
-        matches!(self.backdrop_asked, Some((true, _, _))) && !self.see_through
+        matches!(self.backdrop_asked, Some((true, ..))) && !self.see_through
     }
 
     /// Switch between Discord's Dark / Ash / Onyx.
@@ -5170,6 +5200,7 @@ impl eframe::App for LiteCord {
             self.backend.send(Command::FetchApps(wanted));
         }
         // Profiles hovered this frame: fetch ahead of the click.
+        self.refresh_changed_members();
         self.send_wanted_profiles();
         self.listen_along_tick();
         self.voice_tick();
@@ -5211,6 +5242,10 @@ impl eframe::App for LiteCord {
         crate::ui::motion::end_frame(ctx);
         self.autoscroll.after_ui(ctx);
         self.text_drag.after_ui(ctx);
+        // Auto contrast's shadow under the text on see-through panels.
+        if self.theme.glass && self.prefs.appearance.glass_auto_contrast {
+            crate::ui::ui_theme::shadow_text(ctx, self.theme.light, self.theme.glass_clear);
+        }
         // The pill UI theme's corners, once everything is drawn.
         if crate::ui::ui_theme::current().pills() {
             crate::ui::ui_theme::round_into_pills(ctx);

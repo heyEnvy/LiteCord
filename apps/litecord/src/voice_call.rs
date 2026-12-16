@@ -1092,6 +1092,13 @@ impl LiteCord {
             self.open_call_view();
             return;
         }
+        // Discord ignores a join it refuses: say so, and keep the call you're in.
+        // (Who's in voice is live in the open server and the one you're in a call in.)
+        let seats_known = guild.is_some() && (guild == self.current_guild || self.voice.as_ref().is_some_and(|v| v.guild == guild));
+        if let Some(why) = self.store.channels.get(&channel).and_then(|c| self.store.voice_join_refused(c, seats_known)) {
+            self.toast(crate::i18n::tr(why), true);
+            return;
+        }
         if self.voice.is_some() {
             // Streams belong to the channel you're leaving.
             self.end_streams();
@@ -1526,8 +1533,18 @@ impl LiteCord {
                 Some(v) if v.server.is_none() => crate::i18n::tr("Discord didn't assign a voice server"),
                 _ => crate::i18n::tr("the voice server didn't answer"),
             };
-            self.schedule_rejoin(why.to_string());
-            wake = Some(Duration::from_millis(500));
+            // A join Discord left unanswered twice (one retry, for a request lost
+            // on a connection that was dropping) in a call that never came up
+            // won't be answered later either: give up rather than retry for
+            // minutes. Rejoins of a call that was up keep retrying.
+            if self.voice.as_ref().is_some_and(|v| v.session_id.is_none() && v.connected_at.is_none() && v.attempt >= 1) {
+                log::warn!("voice: giving up on the join: {why}");
+                self.toast(crate::i18n::trf("Couldn't join voice: {why}", &[("why", &why)]), true);
+                self.leave_voice();
+            } else {
+                self.schedule_rejoin(why.to_string());
+                wake = Some(Duration::from_millis(500));
+            }
         }
         if let Some(w) = wake {
             self.ctx.request_repaint_after(w.max(Duration::from_millis(16)));

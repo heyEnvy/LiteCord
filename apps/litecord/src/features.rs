@@ -608,6 +608,26 @@ impl Default for WindowPrefs {
     }
 }
 
+/// What the Transparent theme's window shows behind its panels: Windows'
+/// Acrylic (what's behind, blurred), its Mica (only the wallpaper, blurred
+/// softly) or what's behind as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GlassBlur {
+    #[default]
+    Strong,
+    Mica,
+    Off,
+}
+
+/// The window's top or bottom edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Top,
+    Bottom,
+}
+
 /// Where the window's parts sit, moved in the title bar's layout editor.
 /// The default is Discord's: server list, channel list, chat, member list,
 /// with the user panel under the two lists.
@@ -617,6 +637,10 @@ pub struct Layout {
     /// The server list on the window's right.
     #[serde(rename = "layout_servers_right")]
     pub servers_right: bool,
+    /// The server list as a row across the window's top or bottom instead
+    /// of down a side (`servers_right` then doesn't count).
+    #[serde(rename = "layout_servers_across")]
+    pub servers_across: Option<Edge>,
     /// The channel list (and the user panel with it) on the window's right.
     #[serde(rename = "layout_channels_right")]
     pub channels_right: bool,
@@ -638,6 +662,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             servers_right: false,
+            servers_across: None,
             channels_right: false,
             channels_outside: false,
             members_left: false,
@@ -650,7 +675,7 @@ impl Default for Layout {
 impl Layout {
     /// Both lists on the same side of the chat, side by side.
     pub fn lists_together(&self) -> bool {
-        self.servers_right == self.channels_right
+        self.servers_across.is_none() && self.servers_right == self.channels_right
     }
 
     /// The channel list goes in before the server list: it's the outer one.
@@ -779,10 +804,23 @@ pub struct AppearancePrefs {
     /// The macOS UI theme's window stays see-through while another window
     /// is active (Windows turns its own see-through windows solid then).
     pub glass_unfocused: bool,
+    /// What the see-through window shows behind its panels.
+    pub glass_blur: GlassBlur,
+    /// Over see-through panels (the Transparent theme, a theme's picture):
+    /// grey text brighter and every panel's text with a soft shadow, more
+    /// the more see-through they are.
+    pub glass_auto_contrast: bool,
+    /// Over see-through panels: your own colour for text, and for grey text.
+    pub glass_text_color: Option<[u8; 3]>,
+    pub glass_grey_text_color: Option<[u8; 3]>,
     /// Write the theme you pick to your Discord account too.
     pub sync_theme: bool,
     /// Other people's profiles in their own colours (their Nitro profile theme).
     pub profile_themes: bool,
+    /// Avatars drawn as rounded squares instead of circles.
+    pub square_avatars: bool,
+    /// Profile cards show their colours' hex codes, to copy.
+    pub profile_colour_codes: bool,
     /// List rows (channels, DMs, members): 0 compact, 1 default, 2 spacious.
     pub ui_density: u8,
     /// How long LiteCord's pop-up messages stay, in seconds (5 by default).
@@ -801,8 +839,14 @@ impl Default for AppearancePrefs {
             code_font: String::new(),
             dock_magnify: 50.0,
             glass_unfocused: false,
+            glass_blur: GlassBlur::Strong,
+            glass_auto_contrast: true,
+            glass_text_color: None,
+            glass_grey_text_color: None,
             sync_theme: true,
             profile_themes: true,
+            square_avatars: false,
+            profile_colour_codes: false,
             ui_density: 1,
             toast_seconds: 5,
         }
@@ -1090,6 +1134,7 @@ pub fn apply_prefs(prefs: &LocalPrefs) {
     crate::ui::DENSITY.store(prefs.appearance.ui_density.min(2), Relaxed);
     crate::ui::COMPACT_AVATARS.store(prefs.chat.compact_avatars, Relaxed);
     crate::ui::PROFILE_THEMES.store(prefs.appearance.profile_themes, Relaxed);
+    crate::ui::SQUARE_AVATARS.store(prefs.appearance.square_avatars, Relaxed);
     crate::ui::CUSTOM_SATURATION.store(if prefs.accessibility.saturation_custom { prefs.accessibility.saturation.clamp(0.0, 1.0) } else { 1.0 }.to_bits(), Relaxed);
     crate::ui::HIDE_INVITES.store(prefs.streaming_hides(|p| p.streamer_hide_invites), Relaxed);
     crate::ui::IMAGE_ALT.store(prefs.accessibility.image_descriptions, Relaxed);
@@ -2141,7 +2186,7 @@ mod tests {
         // as files written before the groups existed have it.
         let default = serde_json::to_value(super::LocalPrefs::default()).unwrap();
         let obj = default.as_object().unwrap();
-        for key in ["zoom", "ui_theme", "sound_ring", "streamer_mode", "chat_font_size", "typing_color_a", "experiments", "self_mute", "layout_members_left"] {
+        for key in ["zoom", "ui_theme", "sound_ring", "streamer_mode", "chat_font_size", "typing_color_a", "experiments", "self_mute", "layout_members_left", "layout_servers_across", "glass_blur", "glass_text_color"] {
             assert!(obj.contains_key(key), "{key}");
         }
         for (key, value) in obj {
@@ -2187,6 +2232,7 @@ mod tests {
                     f => f * 2.0,
                 }),
                 serde_json::Value::String(s) if key == "ui_theme" => serde_json::json!(if s == "macos" { "classic" } else { "macos" }),
+                serde_json::Value::String(s) if key == "glass_blur" => serde_json::json!(if s == "strong" { "mica" } else { "strong" }),
                 serde_json::Value::String(s) => serde_json::json!(format!("{s}x")),
                 other => other,
             };

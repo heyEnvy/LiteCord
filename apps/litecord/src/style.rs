@@ -613,6 +613,36 @@ impl Theme {
         self
     }
 
+    /// Over see-through panels: Auto contrast brings grey text toward the
+    /// normal text and that toward white (black on light colours), the more
+    /// see-through the panels the more; then your own colours take over.
+    pub fn glass_text(mut self, auto: bool, text: Option<Color32>, grey: Option<Color32>) -> Self {
+        if auto {
+            let normal = self.text_normal;
+            let k = 0.15 + 0.6 * self.glass_clear.clamp(0.0, 1.0);
+            for c in [&mut self.text_muted, &mut self.header_secondary, &mut self.interactive_normal, &mut self.interactive_muted, &mut self.channel_default] {
+                *c = c.lerp_to_gamma(normal, k);
+            }
+            let full = if self.light { Color32::BLACK } else { Color32::WHITE };
+            for c in [&mut self.text_normal, &mut self.header_primary] {
+                *c = c.lerp_to_gamma(full, 0.5 * k);
+            }
+        }
+        if let Some(c) = text {
+            self.text_normal = c;
+            self.header_primary = c;
+            self.interactive_hover = c;
+            self.interactive_active = c;
+        }
+        if let Some(c) = grey {
+            self.text_muted = c;
+            self.header_secondary = c;
+            self.interactive_normal = c;
+            self.channel_default = c;
+        }
+        self
+    }
+
     /// Accessibility → High Contrast: text and icons at full strength, and
     /// borders you can see.
     pub fn high_contrast(mut self) -> Self {
@@ -1935,6 +1965,23 @@ pub fn color_for(name: &str) -> Color32 {
 #[cfg(test)]
 mod tests {
     use eframe::egui::epaint::text::{FontData, FontDefinitions, LayoutJob, LayoutSection, TextFormat};
+
+    #[test]
+    fn auto_contrast_brings_grey_text_closer_and_your_colours_win() {
+        use eframe::egui::Color32;
+        let lum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
+        let mut base = super::Theme::preset("dark");
+        base.glass_clear = 1.0;
+        let auto = base.clone().glass_text(true, None, None);
+        assert!(lum(auto.text_muted) > lum(base.text_muted));
+        assert!(lum(auto.text_muted) <= lum(auto.text_normal));
+        assert!(lum(auto.text_normal) >= lum(base.text_normal));
+        // Off, it changes nothing; your own colours win over it.
+        assert_eq!(base.clone().glass_text(false, None, None).text_muted, base.text_muted);
+        let red = Color32::from_rgb(255, 0, 0);
+        let own = base.clone().glass_text(true, Some(red), Some(red));
+        assert_eq!((own.text_normal, own.header_primary, own.text_muted, own.channel_default), (red, red, red, red));
+    }
     use eframe::egui::epaint::Fonts;
     use eframe::egui::{FontFamily, FontId};
 

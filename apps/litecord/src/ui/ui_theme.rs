@@ -39,11 +39,12 @@ impl UiTheme {
         }
     }
 
-    /// Its name in Settings ("macOS" is a name and stays as it is).
+    /// Its name in Settings. (The see-through one was called macOS; it is
+    /// still saved as "macos".)
     pub fn name(self) -> String {
         match self {
             UiTheme::Classic => crate::i18n::tr("Classic").to_string(),
-            UiTheme::MacOs => "macOS".to_string(),
+            UiTheme::MacOs => crate::i18n::tr("Transparent").to_string(),
         }
     }
 
@@ -148,6 +149,65 @@ pub fn round_into_pills(ctx: &egui::Context) {
     });
 }
 
+/// Auto contrast on see-through panels: a shadow under every text drawn
+/// this frame (a light one on light colours), darker the more see-through
+/// the panels, so text stays readable whatever shows behind the window.
+/// One pass over the frame's shapes, like `round_into_pills`.
+pub fn shadow_text(ctx: &egui::Context, light: bool, clear: f32) {
+    let shade = if light { Color32::WHITE } else { Color32::BLACK }.gamma_multiply(0.45 + 0.4 * clear.clamp(0.0, 1.0));
+    let mut layers: Vec<egui::LayerId> = ctx.memory(|m| m.layer_ids().collect());
+    if !layers.contains(&egui::LayerId::background()) {
+        layers.push(egui::LayerId::background());
+    }
+    // (Tooltips are opaque.)
+    layers.retain(|l| matches!(l.order, egui::Order::Background | egui::Order::Middle | egui::Order::Foreground));
+    ctx.graphics_mut(|g| {
+        for layer in layers {
+            let list = g.entry(layer);
+            for i in 0..list.next_idx().0 {
+                list.mutate_shape(egui::layers::ShapeIdx(i), |s| shadow(&mut s.shape, shade));
+            }
+        }
+    });
+}
+
+fn shadow(shape: &mut egui::Shape, shade: Color32) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter_mut().for_each(|s| shadow(s, shade)),
+        egui::Shape::Text(text) => {
+            let Some(under) = shadow_of(text, shade) else { return };
+            let text = std::mem::replace(shape, egui::Shape::Noop);
+            *shape = egui::Shape::Vec(vec![egui::Shape::Text(under), text]);
+        }
+        _ => {}
+    }
+}
+
+/// The text's shadow, one point down, as see-through as the text itself.
+/// None for invisible text, and for text with a background or a line
+/// through or under it (they would be drawn twice).
+fn shadow_of(text: &egui::epaint::TextShape, shade: Color32) -> Option<egui::epaint::TextShape> {
+    let rows = &text.galley.rows;
+    if rows.iter().any(|r| r.visuals.glyph_vertex_range != (0..r.visuals.mesh.vertices.len())) {
+        return None;
+    }
+    let alpha = match text.override_text_color {
+        Some(c) => c.a(),
+        None => rows
+            .iter()
+            .flat_map(|r| r.visuals.mesh.vertices.iter())
+            .map(|v| if v.color == Color32::PLACEHOLDER { text.fallback_color.a() } else { v.color.a() })
+            .max()
+            .unwrap_or(0),
+    };
+    (alpha > 0).then(|| egui::epaint::TextShape {
+        pos: text.pos + vec2(0.0, 1.0),
+        underline: Stroke::NONE,
+        override_text_color: Some(shade.gamma_multiply(alpha as f32 / 255.0)),
+        ..text.clone()
+    })
+}
+
 fn pill(shape: &mut egui::Shape, clip: Rect, keep: &[Rect]) {
     match shape {
         egui::Shape::Vec(shapes) => shapes.iter_mut().for_each(|s| pill(s, clip, keep)),
@@ -184,6 +244,8 @@ pub struct Picked {
     pub transparency_done: bool,
     /// "Stay see-through when unfocused" was flipped.
     pub unfocused_changed: bool,
+    /// Another blur was picked.
+    pub blur_changed: bool,
     /// The magnification slider moved (apply it now) / was let go (save it).
     pub magnify_moved: bool,
     pub magnify_done: bool,
@@ -197,6 +259,8 @@ pub struct GlassSettings<'a> {
     pub magnify: &'a mut f32,
     /// See-through while another window is active too.
     pub unfocused: &'a mut bool,
+    /// What shows behind the panels.
+    pub blur: &'a mut crate::features::GlassBlur,
     /// This system can't show it.
     pub unavailable: bool,
 }
@@ -338,6 +402,22 @@ fn glass_popover(ui: &Ui, t: &Theme, cog: &egui::Response, glass: &mut GlassSett
                     });
                 };
                 note(ui, "How much of what is behind LiteCord shows through its window.");
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new(crate::i18n::tr("Blur")).font(crate::style::medium(14.0)).color(t.text_normal));
+                });
+                use crate::features::GlassBlur;
+                for (blur, label, sub) in [
+                    (GlassBlur::Strong, "Strong", "What's behind, blurred"),
+                    (GlassBlur::Mica, "Mica", "Only your wallpaper, softly blurred"),
+                    (GlassBlur::Off, "Off", "What's behind, sharp"),
+                ] {
+                    if super::voice_menu::radio_row_sub(ui, t, label, &crate::i18n::tr(sub), *glass.blur == blur).clicked() && *glass.blur != blur {
+                        *glass.blur = blur;
+                        out.blur_changed = true;
+                    }
+                }
                 ui.add_space(14.0);
                 let (moved, done) = super::voice_menu::slider_row_fmt(ui, t, id.with("magnify"), "Server List Magnification", glass.magnify, 150.0, |v| format!("{:.1}x", 1.0 + v / 100.0));
                 out.magnify_moved |= moved;

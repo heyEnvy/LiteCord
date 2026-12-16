@@ -316,7 +316,7 @@ impl LiteCord {
             for v in viewers.iter().take(4).rev() {
                 let user = self.store.users.get(v);
                 let av = Rect::from_center_size(pos2(right - 11.0, cy), vec2(22.0, 22.0));
-                p.circle_filled(av.center(), 12.5, t.bg_tertiary);
+                super::avatar_fill(p, av, 1.5, t.bg_tertiary);
                 paint_avatar(ui, av, user.map(|u| u.avatar_or_default(48)), user.map_or("?", |u| u.display_name()));
                 right -= 16.0;
             }
@@ -696,7 +696,7 @@ impl LiteCord {
             for uid in users.iter().take(shown) {
                 let user = self.store.users.get(uid);
                 let av = Rect::from_center_size(pos2(x, y + 18.0), vec2(36.0, 36.0));
-                p.circle_filled(av.center(), 20.0, t.bg_tertiary);
+                super::avatar_fill(&p, av, 2.0, t.bg_tertiary);
                 paint_avatar(ui, av, user.map(|u| u.avatar_or_default(64)), user.map_or("?", |u| u.display_name()));
                 x += step;
             }
@@ -1091,13 +1091,13 @@ fn paint_tile_body(ui: &mut Ui, t: &Theme, rect: Rect, tile: &Tile, watched: boo
         let size = (rect.width().min(rect.height() * 1.6) * 0.22).clamp(40.0, 112.0).min(rect.height() * 0.5);
         let av = Rect::from_center_size(rect.center() - vec2(0.0, rect.height() * 0.03), vec2(size, size));
         if s > 0.0 {
-            p.circle_filled(av.center(), size / 2.0 + 4.0 + 6.0 * s, VOICE_GREEN.gamma_multiply(0.16 * s));
+            super::avatar_fill(&p, av, 4.0 + 6.0 * s, VOICE_GREEN.gamma_multiply(0.16 * s));
         }
         // A thin dark ring keeps light avatars off light tiles.
-        p.circle_filled(av.center(), size / 2.0 + 3.0, Color32::from_black_alpha(70));
+        super::avatar_fill(&p, av, 3.0, Color32::from_black_alpha(70));
         paint_avatar(ui, av, person.user.as_ref().map(|u| u.avatar_or_default(if size > 64.0 { 256 } else { 128 })), &person.name);
         if s > 0.0 {
-            p.circle_stroke(av.center(), size / 2.0 + 3.0, Stroke::new(3.0_f32, VOICE_GREEN.gamma_multiply(s)));
+            super::avatar_stroke(&p, av, 3.0, Stroke::new(3.0_f32, VOICE_GREEN.gamma_multiply(s)));
         }
     }
     // The camera or stream, over the avatar.
@@ -1329,7 +1329,7 @@ impl LiteCord {
                 paint_avatar(ui, av, user.as_ref().map(|u| u.avatar_or_default(256)), &name);
                 if presence != Presence::InCall {
                     // Not in the call (yet): dimmed, as in Discord.
-                    p.circle_filled(av.center(), size / 2.0 + 0.5, Color32::from_black_alpha(if presence == Presence::Ringing { 110 } else { 170 }));
+                    super::avatar_fill(&p, av, 0.5, Color32::from_black_alpha(if presence == Presence::Ringing { 110 } else { 170 }));
                 }
                 let speaking = presence == Presence::InCall && self.is_speaking(*id);
                 let s = if super::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1339,7 +1339,7 @@ impl LiteCord {
                 };
                 if s > 0.0 {
                     // Discord's speaking ring: 2 px of green, 2 px out from the avatar.
-                    p.circle_stroke(av.center(), size / 2.0 + 3.0, Stroke::new(2.0_f32, VOICE_GREEN.gamma_multiply(s)));
+                    super::avatar_stroke(&p, av, 3.0, Stroke::new(2.0_f32, VOICE_GREEN.gamma_multiply(s)));
                 }
                 if presence == Presence::InCall {
                     let flags = self.store.voice_flags_in(channel, *id);

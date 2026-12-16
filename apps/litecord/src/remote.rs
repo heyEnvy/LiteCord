@@ -94,6 +94,14 @@ impl<K: Copy + Eq + Hash, V> Remote<K, V> {
         self.asked.remove(key);
     }
 
+    /// Have `key` sent for again at the next [`Remote::drain_wanted`],
+    /// keeping its answer until the new one comes (one on screen doesn't
+    /// blank meanwhile).
+    pub fn refresh(&mut self, key: &K) {
+        self.asked.remove(key);
+        self.wanted.get_mut().insert(*key);
+    }
+
     /// Keep at most `limit` answers: the oldest go first, except those `keep`
     /// holds on to (on screen, which wouldn't ask for them again). One that
     /// went is sent for again when wanted.
@@ -182,6 +190,20 @@ mod tests {
         assert_eq!(people.get(&1), None);
         people.want(&1);
         assert_eq!(people.drain_wanted(), [1]);
+    }
+
+    #[test]
+    fn refresh_sends_again_and_keeps_the_answer_meanwhile() {
+        let mut people: Remote<u64, &str> = Remote::default();
+        people.want(&1);
+        people.drain_wanted();
+        people.insert(1, "Ann");
+        people.refresh(&1);
+        assert_eq!(people.get(&1), Some(&"Ann"));
+        assert_eq!(people.drain_wanted(), [1]);
+        assert!(people.drain_wanted().is_empty(), "once");
+        people.insert(1, "Ann (new roles)");
+        assert_eq!(people.get(&1), Some(&"Ann (new roles)"));
     }
 
     #[test]

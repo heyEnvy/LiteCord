@@ -1206,6 +1206,48 @@ impl LiteCord {
         if let Some(url) = banner_url {
             super::paint_cover(ui, banner, &super::anim(&url), top);
         }
+        // Appearance → Show profile colour codes: the profile theme's gradient
+        // and the banner colour as hex chips over the banner's top-left
+        // corner (read whether or not profile themes are shown), wrapping
+        // under the first line; a click copies one.
+        if self.prefs.appearance.profile_colour_codes && edit.is_none() {
+            let mut colours: Vec<u32> = Vec::new();
+            let gradient = profile.and_then(|p| p.theme_colors()).into_iter().flat_map(|(a, b)| [a, b]);
+            for c in gradient.chain(profile.and_then(|p| p.accent_color())) {
+                if !colours.contains(&c) {
+                    colours.push(c);
+                }
+            }
+            let (mut x, mut y) = (banner.left() + 8.0, banner.top() + 8.0);
+            for c in colours {
+                let hex = format!("#{:06X}", c & 0xFF_FFFF);
+                let copied_id = egui::Id::new(("colour_copied", user.id.0, c, kind as u8));
+                let now = ui.input(|i| i.time);
+                let copied = ui.data(|d| d.get_temp::<f64>(copied_id)).is_some_and(|at| now - at < 1.5);
+                let text = if copied { crate::i18n::tr("Copied").to_string() } else { hex.clone() };
+                let galley = ui.painter().layout_no_wrap(text, crate::style::medium(12.0), Color32::WHITE);
+                let w = 8.0 + 10.0 + 6.0 + galley.size().x + 9.0;
+                // (The first line stops short of the banner's buttons.)
+                if x > banner.left() + 8.0 && x + w > banner.right() - if y == banner.top() + 8.0 { 80.0 } else { 8.0 } {
+                    (x, y) = (banner.left() + 8.0, y + 26.0);
+                }
+                let chip = Rect::from_min_size(pos2(x, y), vec2(w, 22.0));
+                let r = ui.interact(chip, egui::Id::new(("colour_chip", user.id.0, c, kind as u8)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                super::a11y(&r, egui::WidgetType::Button, &format!("{} {hex}", crate::i18n::tr("Copy")));
+                let p = ui.painter();
+                p.rect(chip, 11.0, Color32::from_black_alpha(if r.hovered() { 190 } else { 143 }), Stroke::new(1.0_f32, crate::style::rgba(255, 255, 255, 20)));
+                p.circle(pos2(chip.left() + 13.0, chip.center().y), 5.0, rgb(c), Stroke::new(1.0_f32, crate::style::rgba(255, 255, 255, 60)));
+                p.galley(pos2(chip.left() + 24.0, chip.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+                if r.clicked() {
+                    ui.ctx().copy_text(hex);
+                    ui.data_mut(|d| d.insert_temp(copied_id, now));
+                }
+                if copied {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+                }
+                x = chip.right() + 6.0;
+            }
+        }
         // Round buttons in the banner's corner: Friend / Add Friend (other
         // people's small cards) and More (copy ID / username).
         // (The full profile has its buttons under the badges instead.)
@@ -1236,7 +1278,7 @@ impl LiteCord {
             CardKind::Popout => slot.min + vec2(16.0, 61.0),
         };
         let av = Rect::from_min_size(av_min, vec2(av_size, av_size));
-        ui.painter().circle_filled(av.center(), av_size / 2.0 + 6.0, bg);
+        super::avatar_fill(ui.painter(), av, 6.0, bg);
         let picture = edit.as_ref().map_or_else(|| user.avatar_animated(160), |e| e.avatar.to_string());
         paint_avatar(ui, av, Some(super::anim(&picture)), user.display_name());
         // Like Discord: in a small card the avatar opens the full profile;
@@ -1244,7 +1286,7 @@ impl LiteCord {
         let av_resp = ui.interact(av, egui::Id::new(("avatar_zoom", user.id.0, expandable, kind as u8)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         if expandable && av_resp.hovered() {
             // Discord dims the avatar under the pointer (black 40 %).
-            ui.painter().circle_filled(av.center(), av_size / 2.0, Color32::from_black_alpha(102));
+            super::avatar_fill(ui.painter(), av, 0.0, Color32::from_black_alpha(102));
         }
         if av_resp.clicked() && edit.is_none() {
             if expandable {
@@ -2517,6 +2559,7 @@ impl LiteCord {
             Ignore(bool),
             Block(bool),
             Copy(String, &'static str),
+            Save(String),
         }
         let mut pick = None;
         let mut sub = was_sub;
@@ -2563,6 +2606,13 @@ impl LiteCord {
                     }
                 }
                 super::ctx_separator(ui, &t);
+                // At the biggest size Discord keeps (4096 px; GIF if animated).
+                if user.avatar.is_some() && row(ui, "Save Avatar", false, None) {
+                    pick = Some(Pick::Save(user.avatar_animated(4096)));
+                }
+                if let Some(b) = banner.as_ref().filter(|_| row(ui, "Save Banner", false, None)) {
+                    pick = Some(Pick::Save(b.replace("size=1024", "size=4096")));
+                }
                 row(ui, "Copy User Info", false, Some(MoreSub::Copy));
             });
         });
@@ -2635,6 +2685,7 @@ impl LiteCord {
             Some(Pick::Ignore(on)) => self.backend.send(crate::backend::Command::Ignore { user: user.id, on }),
             Some(Pick::Invite(server)) => self.invite_from_profile(user.id, server),
             Some(Pick::Block(on)) => self.set_blocked(user.id, on),
+            Some(Pick::Save(url)) => crate::media_copy::request(&url, crate::media_copy::Kind::SaveFull),
             Some(Pick::Copy(text, done)) => {
                 ctx.copy_text(text);
                 self.toast(done, false);
@@ -3833,7 +3884,7 @@ impl LiteCord {
             close |= xr.clicked();
             // Avatar half over the banner.
             let av = Rect::from_center_size(pos2(banner.left() + 24.0 + 60.0, banner.bottom()), vec2(120.0, 120.0));
-            ui.painter().circle_filled(av.center(), 66.0, bg);
+            super::avatar_fill(ui.painter(), av, 6.0, bg);
             paint_avatar(ui, av, Some(super::anim(&u.avatar_animated(240))), u.display_name());
             if ui.interact(av, egui::Id::new(("bot_avatar", u.id.0)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 let big = u.avatar_animated(1024);

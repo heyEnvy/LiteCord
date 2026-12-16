@@ -390,6 +390,9 @@ pub struct Store {
     pub member_lists: HashMap<(Id, String), MemberList>,
     /// Known server members by (guild, user).
     pub members: HashMap<(Id, Id), MemberInfo>,
+    /// (guild, user) whose roles or nickname changed since the app last
+    /// looked: their profiles are fetched again.
+    pub members_changed: Vec<(Id, Id)>,
     /// Members already asked for (op 8), so LiteCord doesn't ask twice.
     pub members_requested: HashSet<(Id, Id)>,
     /// Who's in which voice channel: channel → users.
@@ -1175,6 +1178,26 @@ impl Store {
 
     pub fn has_perm(&self, gid: Id, perm: u64) -> bool {
         self.guild_perms(gid) & perm != 0
+    }
+
+    /// Why Discord would refuse your joining this voice channel, checked
+    /// first as Discord's client does: it ignores the join without a word.
+    /// No View Channel or Connect, or full (its user limit reached, not
+    /// counting you) without Move Members. Seats are counted only when
+    /// `seats_known`: a server that isn't open sends who's in voice only now
+    /// and then, and a wrong "full" would block a join Discord takes.
+    pub fn voice_join_refused(&self, c: &Channel, seats_known: bool) -> Option<&'static str> {
+        const CONNECT: u64 = 1 << 20;
+        let perms = self.channel_perms(c)?;
+        if perms & (permissions::VIEW_CHANNEL | CONNECT) != permissions::VIEW_CHANNEL | CONNECT {
+            return Some("You don't have permission to join this voice channel.");
+        }
+        let me = self.me_id();
+        let others = self.voice.get(&c.id).map_or(0, |users| users.iter().filter(|u| Some(**u) != me).count());
+        if seats_known && (1..10_000).contains(&c.user_limit) && others >= c.user_limit as usize && perms & permissions::MOVE_MEMBERS == 0 {
+            return Some("This voice channel is full.");
+        }
+        None
     }
 
     /// Who gets the crown in the server's member list: the owner, unless a
@@ -2099,14 +2122,27 @@ impl Store {
             self.users.entry(u.id).or_insert(u);
         }
         for (uid, info) in fresh_members {
-            self.members.insert((gid, uid), info);
+            self.put_member(gid, uid, info);
         }
     }
 
     /// Remember a member object (`{user, nick, roles}`) from any event.
     pub fn remember_member(&mut self, guild: Id, m: &Value) {
         let Some(uid) = Id::from_value(&m["user"]["id"]).or_else(|| Id::from_value(&m["user_id"])) else { return };
-        self.members.insert((guild, uid), MemberInfo { nick: m["nick"].as_str().map(String::from), roles: ids(&m["roles"]), styles: member_styles(m) });
+        self.put_member(guild, uid, MemberInfo { nick: m["nick"].as_str().map(String::from), roles: ids(&m["roles"]), styles: member_styles(m) });
+    }
+
+    /// Into the member cache, noting in `members_changed` when someone's
+    /// roles or nickname changed: their profile card, fetched once and kept,
+    /// is asked for again.
+    fn put_member(&mut self, guild: Id, user: Id, info: MemberInfo) {
+        let changed = self.members.get(&(guild, user)).is_some_and(|old| {
+            old.nick != info.nick || old.roles.len() != info.roles.len() || !info.roles.iter().all(|r| old.roles.contains(r))
+        });
+        if changed {
+            self.members_changed.push((guild, user));
+        }
+        self.members.insert((guild, user), info);
     }
 
     /// The display name style `user` set for `guild`, when they set one.
@@ -2786,6 +2822,60 @@ mod tests {
         assert!(!can(23), "media post");
         assert!(can(100));
         assert!(!can(101), "Discord's system DM");
+    }
+
+    /// A voice join Discord would ignore (it answers nothing) is refused
+    /// before the call you're in is left.
+    #[test]
+    fn voice_joins_discord_ignores_are_refused_first() {
+        const CONNECT: u64 = 1 << 20;
+        let mut store = Store::default();
+        store.me = Some(discord::model::User { id: Id(1), ..Default::default() });
+        let everyone = (permissions::VIEW_CHANNEL | CONNECT).to_string();
+        let gid = store
+            .upsert_guild(&json!({
+                "id": "500", "name": "Server",
+                "roles": [
+                    { "id": "500", "name": "@everyone", "permissions": everyone, "position": 0 },
+                    { "id": "600", "name": "Mods", "permissions": permissions::MOVE_MEMBERS.to_string(), "position": 1 },
+                ],
+                "channels": [
+                    { "id": "10", "type": 2, "name": "open", "position": 0 },
+                    { "id": "11", "type": 2, "name": "no-connect", "position": 1,
+                      "permission_overwrites": [{ "id": "500", "type": 0, "allow": "0", "deny": CONNECT.to_string() }] },
+                    { "id": "12", "type": 2, "name": "two-seats", "position": 2, "user_limit": 2 },
+                ],
+            }))
+            .unwrap();
+        store.my_roles.insert(gid, vec![]);
+        let refused = |store: &Store, id: u64| store.voice_join_refused(&store.channels[&Id(id)], true);
+        assert_eq!(refused(&store, 10), None);
+        assert!(refused(&store, 11).is_some_and(|r| r.contains("permission")));
+        store.voice.insert(Id(12), vec![Id(2)]);
+        assert_eq!(refused(&store, 12), None, "a seat left");
+        store.voice.insert(Id(12), vec![Id(2), Id(3)]);
+        assert!(refused(&store, 12).is_some_and(|r| r.contains("full")));
+        assert_eq!(store.voice_join_refused(&store.channels[&Id(12)], false), None, "seats not known: Discord decides");
+        store.voice.insert(Id(12), vec![Id(2), Id(1)]);
+        assert_eq!(refused(&store, 12), None, "your own seat (another device) doesn't count");
+        store.voice.insert(Id(12), vec![Id(2), Id(3)]);
+        store.my_roles.insert(gid, vec![Id(600)]);
+        assert_eq!(refused(&store, 12), None, "Move Members joins a full channel");
+    }
+
+    /// A role given or a nickname changed, seen in any member object, marks
+    /// that member for a fresh profile; the same member again doesn't.
+    #[test]
+    fn changed_roles_or_nickname_mark_the_member() {
+        let mut store = Store::default();
+        let pat = |roles: &[&str], nick: Option<&str>| json!({ "user": { "id": "2" }, "roles": roles, "nick": nick });
+        store.remember_member(Id(500), &pat(&["600", "601"], None));
+        assert!(store.members_changed.is_empty(), "first seen: nothing to refresh");
+        store.remember_member(Id(500), &pat(&["601", "600"], None));
+        assert!(store.members_changed.is_empty(), "same roles in another order");
+        store.remember_member(Id(500), &pat(&["600", "601", "602"], None));
+        store.remember_member(Id(500), &pat(&["600", "601", "602"], Some("pat")));
+        assert_eq!(store.members_changed, [(Id(500), Id(2)), (Id(500), Id(2))]);
     }
 
     /// A server's tag comes in its READY `properties.profile` and goes away

@@ -10,6 +10,9 @@ use std::sync::Mutex;
 pub enum Kind {
     Copy,
     Save,
+    /// Save a picture that isn't on screen (a profile's full-size avatar or
+    /// banner): its bytes aren't kept once it's saved.
+    SaveFull,
 }
 
 /// The picture being fetched for the clipboard / a file.
@@ -32,13 +35,16 @@ pub fn poll(ctx: &egui::Context) -> Vec<(String, bool)> {
                 Ok(egui::load::BytesPoll::Ready { bytes, .. }) => {
                     *pending = None;
                     let (bytes, ctx) = (bytes.to_vec(), ctx.clone());
+                    if kind == Kind::SaveFull {
+                        ctx.forget_image(&uri);
+                    }
                     let _ = std::thread::Builder::new().name("litecord-media-copy".into()).spawn(move || {
                         let done = match kind {
                             Kind::Copy => Some(match copy(&bytes) {
                                 Ok(()) => (crate::i18n::tr("Image copied.").to_string(), false),
                                 Err(e) => (crate::i18n::trf("Couldn't copy that image: {e}", &[("e", &e)]), true),
                             }),
-                            Kind::Save => save(&uri, &bytes),
+                            Kind::Save | Kind::SaveFull => save(&uri, &bytes),
                         };
                         if let (Some(d), Ok(mut list)) = (done, DONE.lock()) {
                             list.push(d);

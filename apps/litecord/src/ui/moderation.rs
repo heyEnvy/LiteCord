@@ -476,6 +476,8 @@ impl LiteCord {
                 self.toast(tr("Nickname changed"), false);
             }
             Op::Role { guild, user, role, add } => {
+                // Their profile card shows the role once it's fetched again.
+                self.store.members_changed.push((guild, user));
                 self.mod_edit_search(guild, user, |m| {
                     let Some(roles) = m["roles"].as_array_mut() else { return };
                     roles.retain(|r| Id::from_value(r) != Some(role));

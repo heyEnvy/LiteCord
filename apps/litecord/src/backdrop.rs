@@ -19,14 +19,17 @@
 //! systems). Other systems have neither: `set` says so and the theme keeps
 //! its panels opaque there.
 
+use crate::features::GlassBlur;
+
 /// Turns the see-through window on or off. `dark` picks a dark or light
-/// tint, and `unfocused` keeps the window see-through while another window
-/// is active. Returns whether the window is now see-through.
+/// tint, `unfocused` keeps the window see-through while another window is
+/// active, and `blur` is what shows behind the panels. Returns whether the
+/// window is now see-through.
 #[cfg(windows)]
-pub fn set(hwnd: isize, on: bool, dark: bool, unfocused: bool) -> bool {
+pub fn set(hwnd: isize, on: bool, dark: bool, unfocused: bool, blur: GlassBlur) -> bool {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::Graphics::Dwm::{
-        DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_AUTO, DWMSBT_TRANSIENTWINDOW,
+        DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_AUTO, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
         DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND,
     };
     use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
@@ -40,8 +43,14 @@ pub fn set(hwnd: isize, on: bool, dark: bool, unfocused: bool) -> bool {
     unsafe {
         if on {
             // Windows 11 22H2 and later; earlier versions refuse the attribute
-            // and get the accent's blur below instead.
-            let system = attribute(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW);
+            // and get the accent's blur below instead. Acrylic blurs what's
+            // behind; Mica, only the wallpaper; none leaves it as it is.
+            let kind = match blur {
+                GlassBlur::Strong => DWMSBT_TRANSIENTWINDOW,
+                GlassBlur::Mica => DWMSBT_MAINWINDOW,
+                GlassBlur::Off => DWMSBT_NONE,
+            };
+            let system = attribute(DWMWA_SYSTEMBACKDROP_TYPE, kind);
             attribute(DWMWA_USE_IMMERSIVE_DARK_MODE, dark as i32);
             // The backdrop is drawn in the window's frame; this makes the
             // whole window frame as far as it is concerned. Extended up from
@@ -57,15 +66,21 @@ pub fn set(hwnd: isize, on: bool, dark: bool, unfocused: bool) -> bool {
             let ok = DwmEnableBlurBehindWindow(hwnd, &behind) >= 0;
             DeleteObject(region);
             if !ok {
-                set(hwnd as isize, false, dark, false);
+                set(hwnd as isize, false, dark, false, blur);
                 return false;
             }
             if !system {
-                // No system backdrop: the accent's blur, which also ignores focus.
+                // No system backdrop: the accent's blur, which also ignores
+                // focus (Mica's stand-in too). None asked for: the picture's
+                // alpha alone, the accent's blur off if it was on.
+                if blur == GlassBlur::Off {
+                    accent(hwnd, Accent::Off);
+                    return true;
+                }
                 if accent(hwnd, Accent::Blur) {
                     return true;
                 }
-                set(hwnd as isize, false, dark, false);
+                set(hwnd as isize, false, dark, false, blur);
                 return false;
             }
             keep_active(hwnd, unfocused);
@@ -120,7 +135,7 @@ pub fn windows_draws_solid() -> Option<&'static str> {
 /// the way winit's `set_blur`, kitty and Alacritty do. `view` is the window's
 /// content view (its raw handle). The blur stays while the window is inactive.
 #[cfg(target_os = "macos")]
-pub fn set(view: isize, on: bool, _dark: bool, _unfocused: bool) -> bool {
+pub fn set(view: isize, on: bool, _dark: bool, _unfocused: bool, blur: GlassBlur) -> bool {
     use objc2_app_kit::NSView;
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -140,7 +155,14 @@ pub fn set(view: isize, on: bool, _dark: bool, _unfocused: bool) -> bool {
     #[allow(unused_unsafe)]
     let failed = unsafe {
         let Some(window) = view.window() else { return false };
-        CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), window.windowNumber(), if on { 80 } else { 0 }) != 0
+        // (Strong is the blur macOS's own windows have; "Mica" a softer one.)
+        let radius = match blur {
+            _ if !on => 0,
+            GlassBlur::Strong => 80,
+            GlassBlur::Mica => 30,
+            GlassBlur::Off => 0,
+        };
+        CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), window.windowNumber(), radius) != 0
     };
     if failed {
         log::warn!("see-through window: macOS refused the blur");
@@ -149,7 +171,7 @@ pub fn set(view: isize, on: bool, _dark: bool, _unfocused: bool) -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn set(_hwnd: isize, _on: bool, _dark: bool, _unfocused: bool) -> bool {
+pub fn set(_hwnd: isize, _on: bool, _dark: bool, _unfocused: bool, _blur: GlassBlur) -> bool {
     false
 }
 
