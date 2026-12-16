@@ -650,6 +650,14 @@ mod tests {
     #[test]
     fn deep_filter_takes_over_once_loaded_and_quietens_noise() {
         let _serial = test_serial();
+        // A failure here must not leave isolation on for the tests after it.
+        struct IsolationOff;
+        impl Drop for IsolationOff {
+            fn drop(&mut self) {
+                ISOLATION.store(false, Ordering::Release);
+            }
+        }
+        let _off = IsolationOff;
         let mut processing = Processing::default();
         ISOLATION.store(true, Ordering::Release);
         let mut seed = 1u32;
@@ -662,7 +670,10 @@ mod tests {
         // RNNoise covers the frames until the model is ready.
         let started = std::time::Instant::now();
         while !processing.deep.as_ref().is_some_and(DeepFilter::ready) {
-            assert!(started.elapsed().as_secs() < 30, "DeepFilterNet3 never loaded");
+            // (A busy CI runner shares its cores with the other tests: loading can take a while.)
+            let state = processing.deep.as_ref().map(|d| d.state.load(Ordering::Acquire));
+            assert_ne!(state, Some(2), "DeepFilterNet3 failed to load or run");
+            assert!(started.elapsed().as_secs() < 120, "DeepFilterNet3 still loading after 120 s");
             let mut f = noise();
             processing.apply(&mut f);
             std::thread::sleep(std::time::Duration::from_millis(10));

@@ -33,6 +33,8 @@ mod setup {
         file: PathBuf,
         litecord: archive::Entry,
         uninstaller: archive::Entry,
+        /// The LICENSE, which is installed next to the program.
+        license: archive::Entry,
         /// LiteCord's font for this window, when it was packed too.
         fonts: Vec<archive::Entry>,
     }
@@ -42,11 +44,11 @@ mod setup {
             let file = std::env::current_exe().map_err(|e| e.to_string())?;
             let entries = archive::entries(&file).map_err(|e| format!("This installer couldn't read itself ({e}). Download it again."))?;
             let find = |name: &str| entries.iter().find(|e| e.name == name).cloned();
-            let (Some(litecord), Some(uninstaller)) = (find(EXE), find(UNINSTALLER)) else {
-                return Err("This installer has no LiteCord inside it. Build it with build-installer.cmd, which packs LiteCord and the uninstaller into it.".into());
+            let (Some(litecord), Some(uninstaller), Some(license)) = (find(EXE), find(UNINSTALLER), find("LICENSE")) else {
+                return Err("This installer has no LiteCord inside it. Build it with build-installer.cmd, which packs LiteCord, the uninstaller and the licence into it.".into());
             };
             let fonts = FONT_FILES.iter().filter_map(|f| find(&format!("fonts/{f}"))).collect();
-            Ok(Self { file, litecord, uninstaller, fonts })
+            Ok(Self { file, litecord, uninstaller, license, fonts })
         }
 
         /// The packed fonts' files (none if any is missing or damaged).
@@ -60,7 +62,7 @@ mod setup {
 
         /// The programs' size once installed, in bytes.
         fn size(&self) -> u64 {
-            self.litecord.size + self.uninstaller.size
+            self.litecord.size + self.uninstaller.size + self.license.size
         }
     }
 
@@ -168,6 +170,7 @@ mod setup {
             let exe = dir.join(EXE);
             unpack(&payload.file, &payload.litecord, &exe, job, (0, 950), true)?;
             unpack(&payload.file, &payload.uninstaller, &dir.join(UNINSTALLER), job, (950, 980), false)?;
+            unpack(&payload.file, &payload.license, &dir.join(LICENSE_FILE), job, (980, 990), false)?;
 
             let start = start_menu_link().ok_or(Failure::Error("Couldn't find the Start menu folder.".into()))?;
             create_shortcut(&start, &exe).map_err(|e| Failure::Error(format!("Couldn't create the Start menu shortcut: {e}")))?;
@@ -188,7 +191,7 @@ mod setup {
         if result.is_err() && !updating {
             // A first install that didn't finish leaves nothing behind (the
             // folder itself only if it holds nothing else).
-            for name in [EXE, UNINSTALLER] {
+            for name in [EXE, UNINSTALLER, LICENSE_FILE] {
                 let _ = std::fs::remove_file(dir.join(name));
             }
             if let Some(link) = start_menu_link() {

@@ -32,6 +32,9 @@ pub const APP: &str = "LiteCord";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const EXE: &str = "litecord.exe";
 pub const UNINSTALLER: &str = "litecord-uninstall.exe";
+/// The licence (with the Required Notices it must travel with), packed as
+/// `LICENSE` and installed next to the program under this name.
+pub const LICENSE_FILE: &str = "LICENSE.txt";
 /// LiteCord's home page (its repository), and what it is in one line (the
 /// repository's description): the website and comment that Installed apps
 /// and uninstaller tools show next to LiteCord.

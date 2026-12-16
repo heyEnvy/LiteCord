@@ -3,7 +3,7 @@
 //! the uninstaller (from the setup program's folder, target\release)
 //! appended as a ZIP archive, which the setup program unpacks (see
 //! litecord_setup::archive). They are stored, not compressed: see archive.rs.
-//! With them goes LiteCord's font for the installer's window, when the
+//! With them goes the LICENSE, and LiteCord's font for the installer's window, when the
 //! checkout has it (apps\litecord\fonts\rrsans, from the repository root,
 //! where build-installer.cmd runs this).
 //! build-installer.cmd runs it:
@@ -27,6 +27,9 @@ fn main() {
     let dir = setup.parent().unwrap_or(Path::new("."));
     let programs = [EXE, UNINSTALLER].map(|name| (name, read(&dir.join(name))));
     let mut files: Vec<(String, Vec<u8>)> = programs.iter().map(|(name, bytes)| (name.to_string(), bytes.clone())).collect();
+    // The licence must reach everyone who gets the program (from the
+    // repository root, where build-installer.cmd runs this).
+    files.push(("LICENSE".to_string(), read(Path::new("LICENSE"))));
     let fonts_dir = Path::new("apps/litecord/fonts/rrsans");
     if FONT_FILES.iter().all(|f| fonts_dir.join(f).is_file()) {
         files.extend(FONT_FILES.iter().map(|f| (format!("fonts/{f}"), read(&fonts_dir.join(f)))));
