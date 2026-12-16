@@ -26,11 +26,6 @@ No Electron and no browser engine: one small program that looks and feels like D
 
 </div>
 
-> [!NOTE]
-> LiteCord is a fork of [RustCord](https://github.com/VRonGitHub/RustCord) by VRonGitHub, with
-> its own name, look and changes. Credit for the app it is built on goes to RustCord and its
-> contributors.
-
 > [!WARNING]
 > LiteCord is unofficial and not made or endorsed by Discord. Third-party clients are against
 > Discord's Terms of Service and could get your account flagged. Use it at your own risk.
@@ -720,6 +715,11 @@ MIT OR Apache-2.0 (see its [NOTICE](crates/voice/NOTICE.md)). Third-party code a
 their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Discord's name, logo,
 artwork and fonts belong to Discord Inc. and its licensors and are not covered by LiteCord's
 licence.
+
+> [!NOTE]
+> LiteCord is a fork of [RustCord](https://github.com/VRonGitHub/RustCord) by VRonGitHub, with
+> its own name, look and changes. Credit for the app it is built on goes to RustCord and its
+> contributors.
 
 <div align="center">
 <sub>Made with Rust. Not affiliated with Discord Inc.</sub>
