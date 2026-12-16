@@ -581,6 +581,9 @@ pub struct WindowPrefs {
     /// graphics driver drawing the frameless window out of place (see
     /// window_frame.rs), which makes it Some(true).
     pub windows_title_bar: Option<bool>,
+    /// Where the lists and panels sit (the title bar's layout button).
+    #[serde(flatten)]
+    pub layout: Layout,
     /// The graphics driver ("renderer, OpenGL version") last seen drawing the
     /// frameless window in place: no check while it stays the same.
     pub frame_checked: String,
@@ -598,9 +601,61 @@ impl Default for WindowPrefs {
             hide_channel_list: false,
             minimize_to_tray: true,
             windows_title_bar: None,
+            layout: Layout::default(),
             frame_checked: String::new(),
             start_minimized: false,
         }
+    }
+}
+
+/// Where the window's parts sit, moved in the title bar's layout editor.
+/// The default is Discord's: server list, channel list, chat, member list,
+/// with the user panel under the two lists.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    /// The server list on the window's right.
+    #[serde(rename = "layout_servers_right")]
+    pub servers_right: bool,
+    /// The channel list (and the user panel with it) on the window's right.
+    #[serde(rename = "layout_channels_right")]
+    pub channels_right: bool,
+    /// With both lists on one side: the channel list nearer the window's edge.
+    #[serde(rename = "layout_channels_outside")]
+    pub channels_outside: bool,
+    /// The member list, a group's members and a DM's profile left of the chat.
+    #[serde(rename = "layout_members_left")]
+    pub members_left: bool,
+    /// The member list's width (`MEMBERS_MIN`..=`MEMBERS_MAX`).
+    #[serde(rename = "layout_members_width")]
+    pub members_width: f32,
+    /// The user panel over the top of the lists instead of their bottom.
+    #[serde(rename = "layout_user_panel_top")]
+    pub user_panel_top: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            servers_right: false,
+            channels_right: false,
+            channels_outside: false,
+            members_left: false,
+            members_width: crate::ui::MEMBERS,
+            user_panel_top: false,
+        }
+    }
+}
+
+impl Layout {
+    /// Both lists on the same side of the chat, side by side.
+    pub fn lists_together(&self) -> bool {
+        self.servers_right == self.channels_right
+    }
+
+    /// The channel list goes in before the server list: it's the outer one.
+    pub fn channels_first(&self) -> bool {
+        self.lists_together() && self.channels_outside
     }
 }
 
@@ -2086,7 +2141,7 @@ mod tests {
         // as files written before the groups existed have it.
         let default = serde_json::to_value(super::LocalPrefs::default()).unwrap();
         let obj = default.as_object().unwrap();
-        for key in ["zoom", "ui_theme", "sound_ring", "streamer_mode", "chat_font_size", "typing_color_a", "experiments", "self_mute"] {
+        for key in ["zoom", "ui_theme", "sound_ring", "streamer_mode", "chat_font_size", "typing_color_a", "experiments", "self_mute", "layout_members_left"] {
             assert!(obj.contains_key(key), "{key}");
         }
         for (key, value) in obj {

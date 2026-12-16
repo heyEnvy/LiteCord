@@ -143,12 +143,15 @@ fn rail_tip_rows(resp: Response, t: &Theme, text: &str, rows: &[TipRow], counts:
     const BG: Color32 = Color32::from_rgb(0x11, 0x12, 0x14);
     let id = egui::Id::new("rail_tip");
     // (A rail row answers where it's drawn: beside the icon wherever the
-    // macOS theme's Dock has moved it.)
-    let anchor = pos2(resp.rect.center().x + 24.0 + 14.0, resp.rect.center().y);
+    // macOS theme's Dock has moved it. Toward the window's middle: left of
+    // a server list moved to the right.)
+    let flip = resp.rect.center().x > resp.ctx.screen_rect().center().x;
+    let dx = if flip { -(24.0 + 14.0) } else { 24.0 + 14.0 };
+    let anchor = pos2(resp.rect.center().x + dx, resp.rect.center().y);
     let area = egui::Area::new(id)
         .order(egui::Order::Tooltip)
         .fixed_pos(anchor)
-        .pivot(Align2::LEFT_CENTER)
+        .pivot(if flip { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER })
         .interactable(false)
         .show(&resp.ctx, |ui| {
             Frame::none()
@@ -182,7 +185,11 @@ fn rail_tip_rows(resp: Response, t: &Theme, text: &str, rows: &[TipRow], counts:
         });
     let r = area.response.rect;
     let painter = resp.ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, id));
-    let arrow = vec![pos2(r.left() - 5.0, r.center().y), pos2(r.left() + 1.0, r.center().y - 6.0), pos2(r.left() + 1.0, r.center().y + 6.0)];
+    let arrow = if flip {
+        vec![pos2(r.right() + 5.0, r.center().y), pos2(r.right() - 1.0, r.center().y + 6.0), pos2(r.right() - 1.0, r.center().y - 6.0)]
+    } else {
+        vec![pos2(r.left() - 5.0, r.center().y), pos2(r.left() + 1.0, r.center().y - 6.0), pos2(r.left() + 1.0, r.center().y + 6.0)]
+    };
     painter.add(egui::Shape::convex_polygon(arrow, BG, Stroke::NONE));
     resp
 }
@@ -757,7 +764,11 @@ impl LiteCord {
 
         // Like Discord's, the list ends 16 px under the user panel's top edge
         // (hidden behind it), so no icon shows beside or below the panel.
-        let list_h = (ui.available_height() - self.lists_bottom_gap()).max(0.0);
+        let (top_gap, bottom_gap) = self.lists_gaps(true, ui.max_rect().top());
+        if top_gap > 0.0 {
+            ui.add_space(top_gap);
+        }
+        let list_h = (ui.available_height() - bottom_gap).max(0.0);
         // Icons that carry a mention badge (for Discord's red "NEW" pill when
         // one is scrolled out of view).
         let mut mention_rects: Vec<Rect> = Vec::new();
@@ -1139,7 +1150,11 @@ impl LiteCord {
             .enabled(rencord::plugins::better_folders::ID)
             .is_some_and(|p| rencord::plugins::better_folders::folder_icon_for(&p.settings, folders.len()));
 
-        let list_h = (ui.available_height() - self.lists_bottom_gap()).max(0.0);
+        let (top_gap, bottom_gap) = self.lists_gaps(true, ui.max_rect().top());
+        if top_gap > 0.0 {
+            ui.add_space(top_gap);
+        }
+        let list_h = (ui.available_height() - bottom_gap).max(0.0);
         let in_voice = self.store.guilds_in_voice();
         let tip_counts = self.rencord.enabled(rencord::plugins::member_count::ID).is_some_and(|e| e.settings.bool("toolTip"));
         let icon_px = super::cdn_size(40.0 * ui.ctx().pixels_per_point());
@@ -1413,7 +1428,12 @@ impl LiteCord {
         // Discord: the banner lies behind the header and the list's top; the
         // header itself stays clear over it (a soft shadow behind the name),
         // and a frosted bar fades in once the list scrolls.
-        let column = ui.max_rect();
+        // (Under a user panel over the list's top, everything starts below it.)
+        let (top_gap, bottom_gap) = self.lists_gaps(false, ui.max_rect().top());
+        if top_gap > 0.0 {
+            ui.add_space(top_gap);
+        }
+        let column = ui.max_rect().with_min_y(ui.max_rect().top() + top_gap);
         if let Some(url) = &banner {
             super::guild_pages::paint_sidebar_banner(ui, column, url, scroll_y);
         }
@@ -1542,7 +1562,7 @@ impl LiteCord {
         // Discord's channel scroller stops 12 px under the user panel's top edge
         // (behind the panel) with 16 px of padding after the last row, so no
         // channel ever shows beside or below the panel.
-        let list_gap = self.lists_bottom_gap() + 4.0;
+        let list_gap = bottom_gap + 4.0;
         let (new_scroll_y, list_rect) = CentralPanel::default()
             .frame(Frame::none().fill(if banner.is_some() { Color32::TRANSPARENT } else { t.page(t.bg_secondary) }))
             .show_inside(ui, |ui| {
@@ -1853,6 +1873,10 @@ impl LiteCord {
         let mut voice_profile: Option<(discord::model::User, egui::Pos2)> = None;
         let mut voice_menu: Option<(Id, Id, egui::Pos2)> = None;
         let mut stream_hover: Option<(Id, Id, egui::Pos2, Rect)> = None;
+        // A stream's card goes beside the list, toward the window's middle
+        // (282: its 256 px plus margins and edge).
+        let list = ui.max_rect();
+        let beside_x = if list.center().x > ui.ctx().screen_rect().center().x { list.left() - 8.0 - 282.0 } else { list.right() + 8.0 };
         let mut watch_stream: Option<(Id, Id)> = None;
         let mut join_voice: Option<Id> = None;
         let mut channel_menu: Option<(Id, egui::Pos2)> = None;
@@ -2133,7 +2157,7 @@ impl LiteCord {
                                 super::paint_text_emoji(ui, &p, pos2(av.right() + 8.0, r.center().y), &uname, FontId::proportional(14.0), fg);
                             }
                             if flags.streaming && vresp.hovered() && self.member_drag.is_none() {
-                                stream_hover = Some((uid, *id, pos2(ui.max_rect().right() + 8.0, row.top() - 40.0), r));
+                                stream_hover = Some((uid, *id, pos2(beside_x, row.top() - 40.0), r));
                             }
                             if vresp.secondary_clicked() {
                                 voice_menu = Some((uid, *id, vresp.interact_pointer_pos().unwrap_or(row.center())));
@@ -2154,7 +2178,9 @@ impl LiteCord {
             self.set_category_collapsed(id, !self.collapsed.contains(&id));
         }
         if let Some((u, at)) = voice_profile {
-            self.open_profile(u, Some(gid), at + vec2(16.0, -40.0));
+            // Beside the click, toward the window's middle.
+            let x = if at.x > ui.ctx().screen_rect().center().x { -(16.0 + super::profile::POPOUT_W) } else { 16.0 };
+            self.open_profile(u, Some(gid), at + vec2(x, -40.0));
         }
         if let Some((uid, channel, at)) = voice_menu {
             self.toggle_voice_menu(super::voice_menu::VoiceMenuKind::User(uid, channel), Rect::from_min_size(at, vec2(1.0, 1.0)));
@@ -2642,7 +2668,9 @@ impl LiteCord {
             }
             Some(2) => {
                 if let Some(user) = person {
-                    self.open_profile(user, None, at + vec2(196.0, 0.0));
+                    // Beside the menu, toward the window's middle.
+                    let x = if at.x > self.ctx.screen_rect().center().x { -(8.0 + super::profile::POPOUT_W) } else { 196.0 };
+                    self.open_profile(user, None, at + vec2(x, 0.0));
                 }
             }
             Some(3) => self.start_dm_call(id),
@@ -2778,7 +2806,8 @@ impl LiteCord {
             }
         }
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            open_menu = Some(area.left_top());
+            // (Over the top of the lists, the menu opens below the panel.)
+            open_menu = Some(if self.prefs.window.layout.user_panel_top { area.left_bottom() } else { area.left_top() });
         }
 
         // Mic and headphones, each a split button like Discord's: the icon

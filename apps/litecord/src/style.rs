@@ -45,11 +45,15 @@ pub struct Theme {
     pub overlays: Overlays,
     /// Discord's light theme (light Nitro presets).
     pub light: bool,
-    /// The macOS UI theme's see-through window is on: surfaces are
-    /// translucent over the system's backdrop (see `backdrop.rs`).
+    /// Something shows behind the panels, so surfaces are translucent over
+    /// it: the macOS UI theme's see-through window (the system's backdrop,
+    /// see `backdrop.rs`) or, once it's loaded, the theme's [`Self::picture`].
     pub glass: bool,
     /// How see-through the glass is, 0 (solid) to 1.
     pub glass_clear: f32,
+    /// A theme's background picture (an https address), drawn behind
+    /// everything (`ui_theme::paint_theme_picture`).
+    pub picture: Option<String>,
     /// Code-block highlighting colours (Discord's --text-code-*).
     pub syntax: Syntax,
     /// Button colours that differ by theme (Discord's --control-*).
@@ -474,6 +478,7 @@ impl Theme {
             light: name == "light",
             glass: false,
             glass_clear: crate::ui::ui_theme::TRANSPARENCY / 100.0,
+            picture: None,
             syntax: Syntax::for_theme(name),
             controls: Controls { hover: modc(k.mod_normal), active: modc(k.mod_strong), border: modc(k.control_border), critical_text: rgb(k.critical_text) },
         }
@@ -697,10 +702,18 @@ impl Theme {
     pub fn from_palette(base: &str, p: &Palette) -> Self {
         let mut t = Self::preset(base);
         let get = |slot: &str| p.get(slot).map(|[r, g, b, a]| rgba(r, g, b, a));
-        // Surfaces must be opaque: there's nothing behind the window to blend with.
-        let opaque = |slot: &str| p.get(slot).map(|[r, g, b, _]| Color32::from_rgb(r, g, b));
+        // Surfaces must be opaque: there's nothing behind the window to blend
+        // with. A see-through one is laid over the base theme's, as Discord's
+        // page would show it over its own.
+        let opaque = |slot: &str, under: Color32| {
+            p.get(slot).map(|[r, g, b, a]| {
+                let k = a as f32 / 255.0;
+                let over = |c: u8, u: u8| (c as f32 * k + u as f32 * (1.0 - k)).round() as u8;
+                Color32::from_rgb(over(r, under.r()), over(g, under.g()), over(b, under.b()))
+            })
+        };
         macro_rules! set {
-            (opaque: $($f:ident),*) => { $( if let Some(c) = opaque(stringify!($f)) { t.$f = c; } )* };
+            (opaque: $($f:ident),*) => { $( if let Some(c) = opaque(stringify!($f), t.$f) { t.$f = c; } )* };
             ($($f:ident),*) => { $( if let Some(c) = get(stringify!($f)) { t.$f = c; } )* };
         }
         set!(opaque: bg_primary, bg_secondary, bg_secondary_alt, bg_tertiary, bg_floating, input_bg);
@@ -1924,6 +1937,20 @@ mod tests {
     use eframe::egui::epaint::text::{FontData, FontDefinitions, LayoutJob, LayoutSection, TextFormat};
     use eframe::egui::epaint::Fonts;
     use eframe::egui::{FontFamily, FontId};
+
+    /// A theme's see-through surface is laid over the base's, not drawn at full strength.
+    #[test]
+    fn see_through_theme_surfaces_sit_over_the_base() {
+        let mut p = rencord::theme::Palette::default();
+        p.0.insert("bg_primary", [200, 100, 0, 128]);
+        p.0.insert("bg_secondary", [10, 20, 30, 255]);
+        let (base, t) = (super::Theme::preset("dark"), super::Theme::from_palette("dark", &p));
+        let over = |c: u8, u: u8| ((c as f32 * 128.0 + u as f32 * 127.0) / 255.0).round() as u8;
+        let u = base.bg_primary;
+        use eframe::egui::Color32;
+        assert_eq!(t.bg_primary, Color32::from_rgb(over(200, u.r()), over(100, u.g()), over(0, u.b())));
+        assert_eq!(t.bg_secondary, Color32::from_rgb(10, 20, 30));
+    }
 
     /// The default theme's brand shades are exactly the values LiteCord used
     /// to have written in, so it doesn't change by a pixel.

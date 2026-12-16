@@ -20,7 +20,7 @@ use eframe::egui::{
 
 /// Popouts and the account card (a profile theme adds its 2 px border on
 /// each side; the DM panel's card is 304 with 2 px padding).
-const POPOUT_W: f32 = 300.0;
+pub(crate) const POPOUT_W: f32 = 300.0;
 /// Banner height of the small cards and of the full profile.
 const BANNER_H: f32 = 105.0;
 const FULL_BANNER_H: f32 = 140.0;
@@ -2781,21 +2781,24 @@ impl LiteCord {
             ui.add_space(9.0);
         };
 
+        // Under a user panel at the top of the lists (the layout editor's),
+        // it opens downward instead; `anchor` is then the panel's bottom.
+        let down = anchor.y < ctx.screen_rect().center().y;
         let area = egui::Area::new(egui::Id::new("account_menu"))
             .order(Order::Foreground)
-            .pivot(Align2::LEFT_BOTTOM)
-            .fixed_pos(anchor - vec2(0.0, 8.0))
+            .pivot(if down { Align2::LEFT_TOP } else { Align2::LEFT_BOTTOM })
+            .fixed_pos(anchor + vec2(0.0, if down { 8.0 } else { -8.0 }))
             .constrain(true)
             .sized_off_screen(ctx)
             .show(ctx, |ui| {
                 // (Discord's opens above its anchor: it comes down into place.)
-                motion::tag(ui, Motion::Slide(vec2(0.0, -10.0)), 0);
+                motion::tag(ui, Motion::Slide(vec2(0.0, if down { 10.0 } else { -10.0 })), 0);
                 let bg_slot = ui.painter().add(egui::Shape::Noop);
                 let inset = self.popout_inset(me.id, None);
                 // Like Discord's: its foot stays just above your panel, it is
                 // no taller than the room above (12 px to spare), and what
                 // doesn't fit scrolls (a short window used to push it down).
-                let room = (anchor.y - 8.0 - ctx.screen_rect().top() - 12.0).max(160.0);
+                let room = if down { ctx.screen_rect().bottom() - 12.0 - anchor.y - 8.0 } else { anchor.y - 8.0 - ctx.screen_rect().top() - 12.0 }.max(160.0);
                 let frame = Frame::none().rounding(8.0).show(ui, |ui| {
                     ScrollArea::vertical().id_salt("account_menu_scroll").max_height(room).min_scrolled_height(room).auto_shrink([true, true]).show(ui, |ui| {
                         out = self.profile_card(ui, POPOUT_W, &me, None, bg, None, CardKind::Account, inset, &mut actions, None);

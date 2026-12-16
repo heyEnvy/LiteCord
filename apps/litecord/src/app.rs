@@ -174,6 +174,10 @@ pub struct LiteCord {
     pub theme: Theme,
     pub theme_css: String,
     pub theme_report: Option<Translation>,
+    /// The theme's background picture is drawn (panels are see-through over it).
+    picture_shown: bool,
+    /// Why the theme's background picture can't be shown, if it can't.
+    pub picture_error: Option<String>,
     pub theme_status: String,
     pub theme_input: String,
     pub quick_css_input: String,
@@ -241,6 +245,14 @@ pub struct LiteCord {
     pub picked_msgs: (Id, std::collections::BTreeSet<Id>),
     /// MessageSelect is on and Ctrl + Shift is held: clicks pick messages.
     pub picking: bool,
+    /// The title bar's layout editor is open (ui/layout.rs).
+    pub layout_editing: bool,
+    /// Where the floating user panel was last frame (None: not shown): the
+    /// lists under it make room before it's placed again.
+    pub user_panel_at: Option<egui::Rect>,
+    /// The member list, or a group's or DM's profile, beside the chat this
+    /// frame.
+    pub aside_rect: Option<egui::Rect>,
 
     pub settings_open: bool,
     pub settings_tab: SettingsTab,
@@ -770,6 +782,8 @@ impl LiteCord {
             theme: Theme::default(),
             theme_css: String::new(),
             theme_report: None,
+            picture_shown: false,
+            picture_error: None,
             theme_status: String::new(),
             theme_input: rencord.theme.source.clone().unwrap_or_default(),
             quick_css_input: rencord.theme.quick_css.clone(),
@@ -804,6 +818,9 @@ impl LiteCord {
             hover_toolbar: std::cell::Cell::new(None),
             picked_msgs: Default::default(),
             picking: false,
+            layout_editing: false,
+            user_panel_at: None,
+            aside_rect: None,
             settings_open: false,
             settings_tab: SettingsTab::Account,
             shortcuts_open: false,
@@ -4012,8 +4029,11 @@ impl LiteCord {
                 self.theme = self.theme.clone().with_client_theme(&colors, self.client_theme.angle, self.client_theme.base_mix.unwrap_or(85.0));
             }
         } else {
-            let report = rencord::theme::translate(&css);
+            // A theme made only for Discord's Midnight builds on its black: Onyx.
+            let base = if rencord::theme::made_for_midnight(&self.theme_css) { "onyx".to_string() } else { base };
+            let report = rencord::theme::translate(&css, &base);
             self.theme = Theme::from_palette(&base, &report.palette);
+            self.theme.picture = report.picture.clone();
             self.theme_report = Some(report);
         }
         if self.prefs.accessibility.saturation < 0.995 {
@@ -4021,8 +4041,8 @@ impl LiteCord {
         }
         crate::ui::ui_theme::set_current(self.prefs.appearance.ui_theme);
         crate::ui::dock::set_magnify(self.prefs.appearance.dock_magnify);
-        self.theme.glass = self.see_through;
-        self.theme.glass_clear = (self.prefs.appearance.glass_transparency / 100.0).clamp(0.0, 1.0);
+        self.theme.glass = self.see_through || (self.picture_shown && self.theme.picture.is_some());
+        self.theme.glass_clear = self.glass_clear();
         if if self.prefs.accessibility.contrast_sync { crate::tray::system_high_contrast() } else { self.prefs.accessibility.high_contrast } {
             self.theme = self.theme.clone().high_contrast();
         }
@@ -4258,6 +4278,9 @@ impl LiteCord {
         }
         self.backdrop_asked = Some(asked);
         let on = crate::backdrop::set(self.backdrop_handle, asked.0, asked.1, asked.2);
+        if let Some(why) = crate::backdrop::windows_draws_solid().filter(|_| on) {
+            log::warn!("see-through window: Windows draws it solid: {why}");
+        }
         match (asked.0, on) {
             (true, true) if asked.2 => log::info!("see-through window: on, asked to stay see-through while unfocused"),
             (true, true) => log::info!("see-through window: on"),
@@ -4269,6 +4292,15 @@ impl LiteCord {
             crate::style::set_see_through_text(on);
             self.apply_theme();
         }
+    }
+
+    /// How see-through the panels are (0 solid – 1 clear): the setting, but
+    /// half that over a theme's picture, which needs more cover than the
+    /// system's blurred backdrop for text to stay readable (themes lay about
+    /// 80 % over theirs).
+    fn glass_clear(&self) -> f32 {
+        let clear = (self.prefs.appearance.glass_transparency / 100.0).clamp(0.0, 1.0);
+        if self.picture_shown && self.theme.picture.is_some() { clear * 0.5 } else { clear }
     }
 
     /// The UI theme asks for a see-through window this system can't make.
@@ -5105,11 +5137,22 @@ impl eframe::App for LiteCord {
         // between panels show it, not the window's clear colour).
         // (Over the see-through window each panel lays its own share of the
         // gradient: a second layer under them would show.)
+        // A theme's picture behind everything; the panels turn see-through
+        // over it once it's there (until then, or if it can't be shown, they
+        // stay as they are).
+        let picture = self.theme.picture.clone().map(|url| crate::ui::ui_theme::paint_theme_picture(ctx, &url));
+        let shown = matches!(picture, Some(Ok(true)));
+        self.picture_error = picture.and_then(Result::err);
+        if shown != self.picture_shown {
+            self.picture_shown = shown;
+            self.theme.glass = self.see_through || shown;
+            self.theme.glass_clear = self.glass_clear();
+        }
         if self.theme.gradient.is_some() && !self.theme.glass {
             let t = self.theme.clone();
             crate::ui::paint_theme_surface(ctx, &ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), 0.0, crate::ui::surface::FRAME, &t);
         }
-        if self.theme.glass {
+        if self.see_through && !shown {
             crate::ui::ui_theme::dev_wallpaper(ctx);
         }
         self.autoscroll.before_ui(ctx);

@@ -10,9 +10,9 @@
 //! stays exactly as it always was.
 //!
 //! Windows turns its Acrylic solid while another window is active, as on its
-//! own see-through windows, and nothing asks it not to. A window that stays
-//! see-through then takes the window accent's acrylic instead, the older
-//! blur the taskbar uses, which ignores focus.
+//! own see-through windows, going by how the window answers `WM_NCACTIVATE`.
+//! A window that stays see-through answers it as active whatever the focus
+//! (`keep_active`), so its Acrylic stays.
 //!
 //! Windows 10 and Windows 11 before 22H2 have no system backdrop: there the
 //! window accent's plain blur stands in (its acrylic drags slowly on those
@@ -26,7 +26,7 @@
 pub fn set(hwnd: isize, on: bool, dark: bool, unfocused: bool) -> bool {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::Graphics::Dwm::{
-        DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_AUTO, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
+        DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_AUTO, DWMSBT_TRANSIENTWINDOW,
         DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND,
     };
     use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
@@ -68,16 +68,10 @@ pub fn set(hwnd: isize, on: bool, dark: bool, unfocused: bool) -> bool {
                 set(hwnd as isize, false, dark, false);
                 return false;
             }
-            // Staying see-through: the accent's acrylic in place of the
-            // system backdrop (one of them at a time). Where the accent
-            // fails, the system backdrop stays.
-            if unfocused && accent(hwnd, Accent::Acrylic { dark }) {
-                attribute(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
-            } else {
-                accent(hwnd, Accent::Off);
-            }
+            keep_active(hwnd, unfocused);
             true
         } else {
+            keep_active(hwnd, false);
             accent(hwnd, Accent::Off);
             let behind = DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE, fEnable: 0, hRgnBlur: std::ptr::null_mut(), fTransitionOnMaximized: 0 };
             DwmEnableBlurBehindWindow(hwnd, &behind);
@@ -87,6 +81,38 @@ pub fn set(hwnd: isize, on: bool, dark: bool, unfocused: bool) -> bool {
             false
         }
     }
+}
+
+/// Why Windows draws its backdrop solid though it accepted it: Transparency
+/// effects off (Settings → Personalization → Colors) or Energy saver on.
+/// Windows reports success either way, so `set` can't tell.
+#[cfg(windows)]
+pub fn windows_draws_solid() -> Option<&'static str> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), wide("EnableTransparency"));
+    let (mut value, mut size) = (1u32, 4u32);
+    // SAFETY: both strings are NUL-terminated and outlive the calls; `value`
+    // holds the DWORD asked for and `power` the structure filled in.
+    unsafe {
+        let read = RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size) == 0;
+        if read && value == 0 {
+            return Some("Transparency effects are off in Windows (Settings → Personalization → Colors)");
+        }
+        let mut power: SYSTEM_POWER_STATUS = std::mem::zeroed();
+        // SystemStatusFlag 1: Energy saver (Battery saver) is on.
+        if GetSystemPowerStatus(&mut power) != 0 && power.SystemStatusFlag & 1 != 0 {
+            return Some("Energy saver is on in Windows (Settings → System → Power)");
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn windows_draws_solid() -> Option<&'static str> {
+    None
 }
 
 /// macOS: the window is made transparent at start (`main.rs`), so what
@@ -132,8 +158,6 @@ pub fn set(_hwnd: isize, _on: bool, _dark: bool, _unfocused: bool) -> bool {
 #[derive(Clone, Copy)]
 enum Accent {
     Off,
-    /// Blurred, with LiteCord's tint over it.
-    Acrylic { dark: bool },
     /// Blurred only (Windows 10's, which keeps up while the window moves).
     Blur,
 }
@@ -162,19 +186,13 @@ fn accent(hwnd: windows_sys::Win32::Foundation::HWND, effect: Accent) -> bool {
     }
     /// `WCA_ACCENT_POLICY`.
     const ACCENT_POLICY: u32 = 19;
-    /// `ACCENT_DISABLED`, `ACCENT_ENABLE_BLURBEHIND`, `ACCENT_ENABLE_ACRYLICBLURBEHIND`.
+    /// `ACCENT_DISABLED`, `ACCENT_ENABLE_BLURBEHIND`.
     const DISABLED: u32 = 0;
     const BLUR: u32 = 3;
-    const ACRYLIC: u32 = 4;
-    /// About as much tint as Windows' own Acrylic puts over what is behind
-    /// (its dark or light grey at 60 %); LiteCord's panels add their own.
-    const DARK_TINT: u32 = 0x9920_2020;
-    const LIGHT_TINT: u32 = 0x99F3_F3F3;
 
-    let (state, tint) = match effect {
-        Accent::Off => (DISABLED, 0),
-        Accent::Acrylic { dark } => (ACRYLIC, if dark { DARK_TINT } else { LIGHT_TINT }),
-        Accent::Blur => (BLUR, 0),
+    let state = match effect {
+        Accent::Off => DISABLED,
+        Accent::Blur => BLUR,
     };
     let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
     // SAFETY: user32 is loaded in every process with a window, and the
@@ -189,8 +207,41 @@ fn accent(hwnd: windows_sys::Win32::Foundation::HWND, effect: Accent) -> bool {
             return false;
         };
         let set_attribute: unsafe extern "system" fn(HWND, *mut CompositionData) -> i32 = std::mem::transmute(f);
-        let mut policy = AccentPolicy { state, flags: 0, tint, animation: 0 };
+        let mut policy = AccentPolicy { state, flags: 0, tint: 0, animation: 0 };
         let mut data = CompositionData { attribute: ACCENT_POLICY, data: (&raw mut policy).cast(), size: size_of::<AccentPolicy>() };
         set_attribute(hwnd, &mut data) != 0
     }
+}
+
+/// Whether the window answers `WM_NCACTIVATE` as active whatever the focus,
+/// which keeps its backdrop see-through while another window is active.
+/// Focus itself is unchanged: winit takes it from `WM_SETFOCUS` and
+/// `WM_KILLFOCUS`. Called on the window's own thread.
+#[cfg(windows)]
+unsafe fn keep_active(hwnd: windows_sys::Win32::Foundation::HWND, on: bool) {
+    use windows_sys::Win32::UI::Shell::{RemoveWindowSubclass, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SendMessageW, WM_NCACTIVATE};
+
+    /// This subclass's id on the window.
+    const KEEP_ACTIVE: usize = 0x4C43_4B41;
+    unsafe extern "system" fn always_active(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+        _id: usize,
+        _data: usize,
+    ) -> isize {
+        use windows_sys::Win32::UI::Shell::DefSubclassProc;
+        let wparam = if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE { 1 } else { wparam };
+        DefSubclassProc(hwnd, msg, wparam, lparam)
+    }
+
+    if on {
+        SetWindowSubclass(hwnd, Some(always_active), KEEP_ACTIVE, 0);
+    } else {
+        RemoveWindowSubclass(hwnd, Some(always_active), KEEP_ACTIVE);
+    }
+    // Drawn as active or not now, not at the next focus change.
+    SendMessageW(hwnd, WM_NCACTIVATE, (GetForegroundWindow() == hwnd) as usize, 0);
 }

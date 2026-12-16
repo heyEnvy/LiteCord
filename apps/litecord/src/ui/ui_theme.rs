@@ -371,6 +371,31 @@ fn glass_popover(ui: &Ui, t: &Theme, cog: &egui::Response, glass: &mut GlassSett
     }
 }
 
+/// A theme's background picture behind everything, filling the window
+/// without stretching (cropped to it). Ok(true) once drawn, Ok(false) while
+/// it loads, else why it can't be.
+pub fn paint_theme_picture(ctx: &egui::Context, url: &str) -> Result<bool, String> {
+    let ppp = ctx.pixels_per_point();
+    // Decoded once to cover the monitor (not the window, whose size changes).
+    let (w, h) = ctx
+        .input(|i| i.viewport().monitor_size)
+        .map_or((2560, 1440), |s| ((s.x * ppp).round().max(1.0) as u32, (s.y * ppp).round().max(1.0) as u32));
+    let url = url.split('#').next().unwrap_or(url);
+    let texture = match ctx.try_load_texture(&format!("{url}#fit={w}x{h}"), egui::TextureOptions::LINEAR, egui::SizeHint::default()) {
+        Ok(egui::load::TexturePoll::Ready { texture }) => texture,
+        Ok(egui::load::TexturePoll::Pending { .. }) => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    };
+    let (r, size) = (ctx.screen_rect(), texture.size);
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return Ok(false);
+    }
+    let scale = (r.width() / size.x).max(r.height() / size.y);
+    let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(r.width() / (size.x * scale), r.height() / (size.y * scale)));
+    ctx.layer_painter(egui::LayerId::background()).image(texture.id, r, uv, Color32::WHITE);
+    Ok(true)
+}
+
 /// Dev aid (`LITECORD_DEV_WALLPAPER=1`): a soft wallpaper of four colours
 /// behind the see-through window, which a window capture then shows (the
 /// system's blur never reaches one). For the UI Themes picture.

@@ -121,8 +121,9 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
     "Win32_System_Memory",
     # Where the window's picture is drawn (src/window_frame.rs).
     "Win32_UI_HiDpi", "Win32_Storage_Xps",
-    # The see-through window of the macOS UI theme (src/backdrop.rs).
-    "Win32_UI_Controls",
+    # The see-through window of the macOS UI theme (src/backdrop.rs), and
+    # whether Energy saver has Windows draw it solid.
+    "Win32_UI_Controls", "Win32_System_Power",
     # The in-game overlay: which app is in front, and what it is (src/overlay.rs).
     "Win32_UI_Accessibility", "Win32_System_Threading",
     # Which games are running, with Detect Running Games on (src/games.rs).

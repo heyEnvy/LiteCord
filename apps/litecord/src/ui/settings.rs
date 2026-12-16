@@ -2500,6 +2500,10 @@ impl LiteCord {
             ui.add_space(8.0);
             note(ui, t, "Windows refused the see-through window here (Transparency effects off, or a graphics driver without it), so the panels stay opaque.");
         }
+        if let Some(why) = crate::backdrop::windows_draws_solid().filter(|_| self.prefs.appearance.ui_theme.see_through()) {
+            ui.add_space(8.0);
+            note(ui, t, &crate::i18n::trf("{why}, so Windows draws the see-through window solid.", &[("why", &crate::i18n::tr(why))]));
+        }
 
         section(ui, t, 2, "App Icon");
         note(ui, t, "LiteCord has one app icon.");
@@ -3206,7 +3210,8 @@ impl LiteCord {
         ui.label(
             RichText::new(crate::i18n::tr(
                 "Load a Vencord / BetterDiscord theme from a URL (a betterdiscord.app theme page, a GitHub file page or a .css link) or a local .css file. LiteCord applies the theme's \
-                 colour variables (--background-primary, --text-normal, --brand-experiment, …) and the font it names, if it's installed on this PC.",
+                 colours (its --background-primary, --text-normal, … variables and its colours for Discord's main panels), its background picture, \
+                 and the font it names if it's installed on this PC. Layout and shape changes need Discord's web page, so they aren't shown.",
             ))
             .color(t.text_muted),
         );
@@ -3215,7 +3220,7 @@ impl LiteCord {
         let (mut load, mut reset) = (false, false);
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 140.0).max(120.0);
-            let r = ui.add(TextEdit::singleline(&mut self.theme_input).hint_text("https://betterdiscord.app/theme/…   or   https://…/theme.css   or   C:\\path\\to\\theme.css").desired_width(w));
+            let r = ui.add(TextEdit::singleline(&mut self.theme_input).desired_width(w));
             load |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             load |= Button::primary("Load").size(Size::Sm).show(ui, t).clicked();
             reset = Button::secondary("Reset").size(Size::Sm).show(ui, t).clicked();
@@ -3240,6 +3245,10 @@ impl LiteCord {
                 ))
                 .color(t.header_secondary),
             );
+            let chosen = if self.rencord.theme.base.is_empty() { "dark" } else { self.rencord.theme.base.as_str() };
+            if report.base == "onyx" && chosen != "onyx" {
+                ui.label(RichText::new(crate::i18n::tr("This theme is made for Discord's Midnight theme, so it's shown over Onyx.")).size(12.0).color(t.text_muted));
+            }
             Grid::new("theme_mapping").striped(true).spacing(vec2(12.0, 4.0)).show(ui, |ui| {
                 for m in &report.mapped {
                     swatch(ui, m.color);
@@ -3248,6 +3257,22 @@ impl LiteCord {
                     ui.end_row();
                 }
             });
+            if let Some(url) = &report.picture {
+                let avif = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase().ends_with(".avif");
+                let line = match &self.picture_error {
+                    // (Its format needs a decoder LiteCord leaves out to stay small.)
+                    _ if avif => crate::i18n::trf(
+                        "Background picture: {url}. It's an AVIF file, which LiteCord can't show; the theme's colours still apply. \
+                         To have a picture, add one (JPEG, PNG, GIF or WebP) in QuickCSS below:  body { background-image: url(https://…/picture.jpg); }",
+                        &[("url", url)],
+                    ),
+                    Some(why) => crate::i18n::trf("Background picture: {url} (can't be shown: {why})", &[("url", url), ("why", why)]),
+                    None => crate::i18n::trf("Background picture: {url}", &[("url", url)]),
+                };
+                ui.label(RichText::new(line).size(12.0).color(t.text_muted));
+            } else if report.mapped.is_empty() && report.fonts.text.is_empty() && report.fonts.code.is_empty() {
+                ui.label(RichText::new(crate::i18n::tr("This theme sets no colours or background picture LiteCord can use: what it changes (layout, shapes, icons) needs Discord's web page.")).size(12.0).color(t.text_muted));
+            }
             // The font it names, once looked up (#45).
             if let Some(status) = crate::style::theme_font_status() {
                 ui.label(RichText::new(status).size(12.0).color(t.text_muted));

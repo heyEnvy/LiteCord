@@ -157,7 +157,10 @@ impl LiteCord {
             ui.add_space(super::USER_PANEL_SPACE / 2.0);
         });
         if let Some((user, at)) = open {
-            self.open_profile(user, None, at - vec2(352.0, 0.0));
+            // Beside the list, toward the window's middle.
+            let list = ui.max_rect();
+            let at = if list.center().x < ui.ctx().screen_rect().center().x { egui::pos2(list.right() + 12.0, at.y) } else { at - vec2(352.0, 0.0) };
+            self.open_profile(user, None, at);
         }
         if invite {
             self.open_group_invite(ch);

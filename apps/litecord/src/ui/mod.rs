@@ -80,6 +80,7 @@ pub mod spotify_player;
 pub mod app_directory;
 pub mod discover;
 pub mod voice_notice;
+pub mod layout;
 pub mod updates;
 
 use crate::app::{LiteCord, Screen};
@@ -191,6 +192,19 @@ impl LiteCord {
                                 open_inbox = Some(pos2(r.right(), bar.bottom() + 4.0));
                             }
                         }
+                    }
+                    // The layout editor (ui/layout.rs), left of them.
+                    let r = Rect::from_center_size(pos2(x - 14.0, bar.center().y), vec2(28.0, 24.0));
+                    x -= 32.0;
+                    let b = ui.interact(r, egui::Id::new("title_layout"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let active = self.layout_editing;
+                    if b.hovered() || active {
+                        ui.painter().rect_filled(r, 4.0, t.bg_hover);
+                    }
+                    paint_layout_glyph(ui.painter(), ui.painter().round_pos_to_pixels(r.center()), if b.hovered() || active { t.header_primary } else { t.interactive_normal });
+                    a11y(&b, egui::WidgetType::Button, crate::i18n::tr("Edit Layout"));
+                    if b.on_hover_text(crate::i18n::tr(if active { "Done Editing Layout" } else { "Edit Layout" })).clicked() {
+                        self.layout_editing = !active;
                     }
                 }
                 // Discord's update button, green, left of them: clickable once
@@ -348,120 +362,35 @@ impl LiteCord {
 
     pub fn main_ui(&mut self, ctx: &egui::Context) {
         let t = self.theme.clone();
-        let start = std::time::Instant::now();
         let fill = |c: Color32| t.page(c);
         if self.folders_last_guild != self.current_guild {
             self.better_folders_switched();
         }
-        SidePanel::left("guild_bar")
-            .exact_width(GUILD_BAR)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::none().fill(fill(t.bg_tertiary)))
-            .show(ctx, |ui| {
-                paint_theme_surface(ctx, ui.painter(), ui.max_rect(), 0.0, surface::FRAME, &t);
-                self.guild_bar(ui)
-            });
-        self.perf.add("servers", start);
-        // BetterFolders: the servers of the folders that are open, in a column
-        // of their own between the server list and the channel list. It is
-        // extra width, not part of the saved sidebar width, so turning the
-        // plugin on and off leaves the channel list where it was.
-        let bf = self.rencord.enabled(rencord::plugins::better_folders::ID).map(|e| {
-            (
-                rencord::plugins::better_folders::shows_column(&e.settings),
-                rencord::plugins::better_folders::animates(&e.settings),
-            )
-        });
-        if let Some((column, anim)) = bf {
-            if column {
-                let open = self.store.folders.iter().any(|f| {
-                    f.id.is_some_and(|id| self.expanded_folders.contains(&id))
-                        && f.guild_ids.iter().any(|g| self.store.guilds.contains_key(g))
-                });
-                let target = if open { GUILD_BAR } else { 0.0 };
-                // The slide costs egui a second pass per frame while it runs:
-                // the chat re-wraps at each width, and `ui::chat` asks for a
-                // discard to stay pinned to the bottom (see `chat height
-                // changed` in chat.rs). Debug builds print that as a red
-                // "request_discard has been called N frames in a row" — it is
-                // that diagnostic, not a fault. `sidebarAnim` turns the slide
-                // off for anyone who wants a quiet console.
-                let width = if anim {
-                    ctx.animate_value_with_time(egui::Id::new("better_folders_width"), target, 0.16)
-                } else {
-                    target
-                };
-                if width >= 1.0 {
-                    let start = std::time::Instant::now();
-                    SidePanel::left("better_folders")
-                        .exact_width(width)
-                        .resizable(false)
-                        .show_separator_line(false)
-                        .frame(Frame::none().fill(fill(t.bg_tertiary)))
-                        .show(ctx, |ui| {
-                            let full = ui.max_rect();
-                            paint_theme_surface(ctx, ui.painter(), full, 0.0, surface::FRAME, &t);
-                            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(*ui.layout()));
-                            inner.set_clip_rect(full.intersect(ui.clip_rect()));
-                            self.folder_bar(&mut inner);
-                            ui.advance_cursor_after_rect(full);
-                        });
-                    self.perf.add("folders", start);
-                }
-            }
+        // (Set again by the member list, or a group's or DM's profile.)
+        self.aside_rect = None;
+        if self.settings_open {
+            self.layout_editing = false;
         }
+        // Each side's columns go in from the window's edge inward (egui
+        // stacks panels in the order they're added, see layout.rs); notices
+        // span what's inside the server list.
+        let lay = self.prefs.window.layout.clone();
+        let mut sidebar = None;
+        if lay.channels_first() {
+            sidebar = self.channel_column(ctx, lay.channels_right);
+        }
+        let servers = self.server_columns(ctx, lay.servers_right);
         // A Discover preview opened once it arrives, or left for elsewhere.
         self.discover_tick();
-        // Notices sit above the channel list and chat, right of the server list.
+        // Notices sit above the channel list and chat, beside the server list.
         let notice = self.voice_notice_shown();
         self.voice_notice_ui(ctx);
         let notice = self.preview_bar(ctx) || notice;
         self.view_as_notice_ui(ctx);
-        let start = std::time::Instant::now();
-        // Like Discord's, the channel list's right edge drags (the whole
-        // sidebar 264–432 wide); the width is remembered.
-        let saved = self.prefs.window.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX) - GUILD_BAR;
-        // The saved width is the truth: egui keeps the panel's last rect and
-        // shrinks it for good whenever the window is momentarily smaller
-        // (minimised, hidden to the tray, the first frames of a start), so
-        // unless the edge is being dragged the panel is put back to it.
-        let panel_id = egui::Id::new("channel_sidebar");
-        let (dragging, dropped) = ctx.read_response(panel_id.with("__resize")).map_or((false, false), |r| (r.dragged(), r.drag_stopped()));
-        if !dragging {
-            let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(saved, 0.0));
-            ctx.data_mut(|d| d.insert_persisted(panel_id, egui::containers::panel::PanelState { rect }));
+        let content_top = ctx.available_rect().top();
+        if !lay.channels_first() {
+            sidebar = self.channel_column(ctx, lay.channels_right);
         }
-        let list_hidden = self.prefs.window.hide_channel_list;
-        let sidebar = (!list_hidden).then(|| SidePanel::left(panel_id)
-            .default_width(saved)
-            .width_range((SIDEBAR_MIN - GUILD_BAR)..=(SIDEBAR_MAX - GUILD_BAR))
-            .resizable(true)
-            .show_separator_line(false)
-            .frame(Frame::none().fill(fill(t.bg_secondary)))
-            .show(ctx, |ui| {
-                let full = ui.max_rect();
-                paint_theme_surface(ctx, ui.painter(), full, 0.0, surface::FRAME, &t);
-                // Contents in a child that can't widen the panel: a resizable
-                // panel keeps any overflow and would grow every frame.
-                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(*ui.layout()));
-                inner.set_clip_rect(full.intersect(ui.clip_rect()));
-                self.channel_sidebar(&mut inner);
-                ui.advance_cursor_after_rect(full);
-            }));
-        // Hidden: the content starts right of the server list.
-        let sidebar_rect = sidebar.as_ref().map_or_else(
-            || Rect::from_min_max(pos2(ctx.screen_rect().left() + GUILD_BAR, ctx.available_rect().top()), pos2(ctx.screen_rect().left() + GUILD_BAR, ctx.screen_rect().bottom())),
-            |s| s.response.rect,
-        );
-        // Only a drag of the edge changes the width; saved when it's let go.
-        if dragging && !list_hidden {
-            self.prefs.window.sidebar_width = (sidebar_rect.width() + GUILD_BAR).round();
-        }
-        if dropped {
-            crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
-        }
-        self.perf.add("sidebar", start);
         let start = std::time::Instant::now();
         // Members / Server Boosts / Server Shop replace the chat.
         let guild_page = self.guild_page_active();
@@ -499,7 +428,7 @@ impl LiteCord {
         }
         self.perf.add("right panel", start);
         let start = std::time::Instant::now();
-        CentralPanel::default()
+        let chat = CentralPanel::default()
             .frame(Frame::none().fill(fill(t.bg_primary)))
             .show(ctx, |ui| {
                 paint_theme_surface(ctx, ui.painter(), ui.max_rect(), 0.0, surface::CHAT, &t);
@@ -510,30 +439,26 @@ impl LiteCord {
                 } else {
                     self.chat_ui(ui)
                 }
-            });
+            })
+            .response
+            .rect;
         self.perf.add("chat", start);
 
-        // The refreshed layout's content panel: hairline border with a rounded
-        // top-left corner around the channel list + chat.
-        let content = Rect::from_min_max(sidebar_rect.min, ctx.screen_rect().max + vec2(2.0, 2.0));
-        // (Stopping above the floating user panel: this layer can end up over that
-        // card, and its left edge then ran down between your avatar and your name.)
-        let above_panel = if list_hidden { ctx.screen_rect() } else { ctx.screen_rect().with_max_y(ctx.screen_rect().bottom() - 8.0 - self.user_panel_height()) };
-        let frame = ctx.layer_painter(egui::LayerId::new(Order::Middle, egui::Id::new("content_frame"))).with_clip_rect(above_panel);
-        let border = Stroke::new(1.0_f32, t.border_subtle);
-        if notice {
-            // Under a notice (Discord): square corners, and the line under the
-            // notice runs along the channel list only.
-            let (l, top) = (content.left() + 0.5, content.top() + 0.5);
-            frame.line_segment([pos2(l, content.top()), pos2(l, content.bottom())], border);
-            frame.line_segment([pos2(content.left(), top), pos2(sidebar_rect.right(), top)], border);
-        } else {
-            frame.rect_stroke(content, egui::Rounding { nw: 8.0, ..Default::default() }, border);
+        // The user panel floats over the channel list (and the server list
+        // beside it), at its bottom or top.
+        let screen = ctx.screen_rect();
+        let panel = sidebar.map(|s| layout::user_panel_rect(&lay, s, servers, screen, self.user_panel_height()));
+        if panel != self.user_panel_at {
+            // (The lists under it made room for last frame's: see `lists_gaps`.)
+            self.user_panel_at = panel;
+            ctx.request_repaint();
         }
-
-        // (Hidden with the channel list: it hangs off that list's width.)
-        if !list_hidden {
-            self.floating_user_panel(ctx, sidebar_rect.right());
+        self.content_frame(ctx, &lay, servers, content_top, sidebar.filter(|_| !lay.channels_first()), notice, panel);
+        if let Some(rect) = panel {
+            self.floating_user_panel(ctx, rect);
+        }
+        if self.layout_editing {
+            self.layout_editor_ui(ctx, layout::Places { screen, servers, channels: sidebar, chat, user_panel: panel });
         }
         self.voice_menu_ui(ctx);
         self.soundboard_ui(ctx);
@@ -597,6 +522,165 @@ impl LiteCord {
         self.handle_dropped_files(ctx);
     }
 
+    /// The server list, and BetterFolders' column of open folders beside it
+    /// (toward the chat): the span the two take.
+    fn server_columns(&mut self, ctx: &egui::Context, right: bool) -> Rect {
+        let t = self.theme.clone();
+        let fill = |c: Color32| t.page(c);
+        let start = std::time::Instant::now();
+        let mut span = layout::side_panel(right, "guild_bar")
+            .exact_width(GUILD_BAR)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::none().fill(fill(t.bg_tertiary)))
+            .show(ctx, |ui| {
+                paint_theme_surface(ctx, ui.painter(), ui.max_rect(), 0.0, surface::FRAME, &t);
+                self.guild_bar(ui)
+            })
+            .response
+            .rect;
+        self.perf.add("servers", start);
+        // BetterFolders: the servers of the folders that are open, in a column
+        // of their own beside the server list, toward the chat. It is
+        // extra width, not part of the saved sidebar width, so turning the
+        // plugin on and off leaves the channel list where it was.
+        let bf = self.rencord.enabled(rencord::plugins::better_folders::ID).map(|e| {
+            (
+                rencord::plugins::better_folders::shows_column(&e.settings),
+                rencord::plugins::better_folders::animates(&e.settings),
+            )
+        });
+        if let Some((column, anim)) = bf {
+            if column {
+                let open = self.store.folders.iter().any(|f| {
+                    f.id.is_some_and(|id| self.expanded_folders.contains(&id))
+                        && f.guild_ids.iter().any(|g| self.store.guilds.contains_key(g))
+                });
+                let target = if open { GUILD_BAR } else { 0.0 };
+                // The slide costs egui a second pass per frame while it runs:
+                // the chat re-wraps at each width, and `ui::chat` asks for a
+                // discard to stay pinned to the bottom (see `chat height
+                // changed` in chat.rs). Debug builds print that as a red
+                // "request_discard has been called N frames in a row" — it is
+                // that diagnostic, not a fault. `sidebarAnim` turns the slide
+                // off for anyone who wants a quiet console.
+                let width = if anim {
+                    ctx.animate_value_with_time(egui::Id::new("better_folders_width"), target, 0.16)
+                } else {
+                    target
+                };
+                if width >= 1.0 {
+                    let start = std::time::Instant::now();
+                    let r = layout::side_panel(right, "better_folders")
+                        .exact_width(width)
+                        .resizable(false)
+                        .show_separator_line(false)
+                        .frame(Frame::none().fill(fill(t.bg_tertiary)))
+                        .show(ctx, |ui| {
+                            let full = ui.max_rect();
+                            paint_theme_surface(ctx, ui.painter(), full, 0.0, surface::FRAME, &t);
+                            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(*ui.layout()));
+                            inner.set_clip_rect(full.intersect(ui.clip_rect()));
+                            self.folder_bar(&mut inner);
+                            ui.advance_cursor_after_rect(full);
+                        })
+                        .response
+                        .rect;
+                    span = span.union(r);
+                    self.perf.add("folders", start);
+                }
+            }
+        }
+        span
+    }
+
+    /// The channel list, on the chat's `right` or left: the rect it takes
+    /// (None while it's hidden from the title bar).
+    fn channel_column(&mut self, ctx: &egui::Context, right: bool) -> Option<Rect> {
+        if self.prefs.window.hide_channel_list {
+            return None;
+        }
+        let t = self.theme.clone();
+        let start = std::time::Instant::now();
+        // Like Discord's, the channel list's edge by the chat drags (the
+        // whole sidebar 264–432 wide); the width is remembered.
+        let saved = self.prefs.window.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX) - GUILD_BAR;
+        // The saved width is the truth: egui keeps the panel's last rect and
+        // shrinks it for good whenever the window is momentarily smaller
+        // (minimised, hidden to the tray, the first frames of a start), so
+        // unless the edge is being dragged the panel is put back to it.
+        let panel_id = egui::Id::new("channel_sidebar");
+        let (dragging, dropped) = ctx.read_response(panel_id.with("__resize")).map_or((false, false), |r| (r.dragged(), r.drag_stopped()));
+        if !dragging {
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(saved, 0.0));
+            ctx.data_mut(|d| d.insert_persisted(panel_id, egui::containers::panel::PanelState { rect }));
+        }
+        let rect = layout::side_panel(right, panel_id)
+            .default_width(saved)
+            .width_range((SIDEBAR_MIN - GUILD_BAR)..=(SIDEBAR_MAX - GUILD_BAR))
+            .resizable(true)
+            .show_separator_line(false)
+            .frame(Frame::none().fill(t.page(t.bg_secondary)))
+            .show(ctx, |ui| {
+                let full = ui.max_rect();
+                paint_theme_surface(ctx, ui.painter(), full, 0.0, surface::FRAME, &t);
+                // Contents in a child that can't widen the panel: a resizable
+                // panel keeps any overflow and would grow every frame.
+                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(*ui.layout()));
+                inner.set_clip_rect(full.intersect(ui.clip_rect()));
+                self.channel_sidebar(&mut inner);
+                ui.advance_cursor_after_rect(full);
+            })
+            .response
+            .rect;
+        // Only a drag of the edge changes the width; saved when it's let go.
+        if dragging {
+            self.prefs.window.sidebar_width = (rect.width() + GUILD_BAR).round();
+        }
+        if dropped {
+            crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
+        }
+        self.perf.add("sidebar", start);
+        Some(rect)
+    }
+
+    /// The refreshed layout's content panel: a hairline border around what's
+    /// beside the server list (channel list + chat), rounded at its corner
+    /// by the server list's top.
+    #[allow(clippy::too_many_arguments)]
+    fn content_frame(&self, ctx: &egui::Context, lay: &crate::features::Layout, servers: Rect, top: f32, inner_list: Option<Rect>, notice: bool, panel: Option<Rect>) {
+        let t = &self.theme;
+        let screen = ctx.screen_rect();
+        let content = if lay.servers_right {
+            Rect::from_min_max(pos2(screen.left() - 2.0, top), pos2(servers.left(), screen.bottom() + 2.0))
+        } else {
+            Rect::from_min_max(pos2(servers.right(), top), screen.max + vec2(2.0, 2.0))
+        };
+        let border = Stroke::new(1.0_f32, t.border_subtle);
+        let mut shapes = Vec::new();
+        if notice {
+            // Under a notice (Discord): square corners, and the line under the
+            // notice runs along the channel list only.
+            let edge = if lay.servers_right { content.right() - 0.5 } else { content.left() + 0.5 };
+            shapes.push(egui::Shape::line_segment([pos2(edge, content.top()), pos2(edge, content.bottom())], border));
+            if let Some(list) = inner_list {
+                let y = content.top() + 0.5;
+                shapes.push(egui::Shape::line_segment([pos2(list.left(), y), pos2(list.right(), y)], border));
+            }
+        } else {
+            let round = if lay.servers_right { egui::Rounding { ne: 8.0, ..Default::default() } } else { egui::Rounding { nw: 8.0, ..Default::default() } };
+            shapes.push(egui::Shape::rect_stroke(content, round, border));
+        }
+        // Not over the floating user panel (nor between it and the window's
+        // edge): this layer can end up over that card, and its edge then ran
+        // down between your avatar and your name.
+        let hole = panel.map(|p| if lay.user_panel_top { p.with_min_y(screen.top()) } else { p.with_max_y(screen.bottom()) });
+        let layer = egui::LayerId::new(Order::Middle, egui::Id::new("content_frame"));
+        for clip in layout::around(screen, hole) {
+            ctx.layer_painter(layer).with_clip_rect(clip).extend(shapes.clone());
+        }
+    }
+
     /// The refreshed user panel: a card floating over the bottom of the server
     /// and channel lists.
     /// Under the chat header, on the right: the member list (server text
@@ -611,42 +695,60 @@ impl LiteCord {
             && self.current_channel.and_then(|c| self.store.channels.get(&c)).is_some_and(|c| channel_kind::is_text(c.kind));
         let group = self.current_channel.filter(|c| self.store.channels.get(c).is_some_and(|c| c.kind == channel_kind::GROUP_DM));
         let ctx = ui.ctx().clone();
-        // Opened from the header, the list slides in from the window's right
-        // edge (Phoenix); the chat makes room for it at once.
-        let slide = MEMBERS * (1.0 - motion::progress(&ctx, members_slide(), motion::Spring::SLIDE));
-        if let Some(ch) = group.filter(|_| self.show_group_members) {
-            SidePanel::right("group_members")
-                .exact_width(MEMBERS)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(Frame::none().fill(t.page(t.bg_primary)))
-                .show_inside(ui, |ui| {
-                    slid_in(ui, slide, |ui| {
-                        side_surface(&ctx, ui, &t);
-                        let r = ui.max_rect();
-                        ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0_f32, t.border_subtle));
-                        self.group_member_list_ui(ui, ch)
+        // Opened from the header, the list slides in from the window's edge
+        // (Phoenix); the chat makes room for it at once. Its side and width
+        // are the layout's; its edge by the chat drags in the layout editor.
+        let lay = &self.prefs.window.layout;
+        let (left, width) = (lay.members_left, lay.members_width.clamp(layout::MEMBERS_MIN, layout::MEMBERS_MAX));
+        let editing = self.layout_editing;
+        let slide = (width * (1.0 - motion::progress(&ctx, members_slide(), motion::Spring::SLIDE))).max(0.0);
+        let dx = if left { -slide } else { slide };
+        let panel = |id: &'static str| {
+            let p = layout::side_panel(!left, id).show_separator_line(false).frame(Frame::none().fill(t.page(t.bg_primary)));
+            if editing {
+                p.resizable(true).default_width(width).width_range(layout::MEMBERS_MIN..=layout::MEMBERS_MAX)
+            } else {
+                p.resizable(false).exact_width(width)
+            }
+        };
+        // Discord's hairline down its edge by the chat.
+        let hairline = |ui: &Ui| {
+            let r = ui.max_rect();
+            let x = if left { r.right() - 0.5 } else { r.left() + 0.5 };
+            ui.painter().vline(x, r.y_range(), Stroke::new(1.0_f32, t.border_subtle));
+        };
+        let shown = if let Some(ch) = group.filter(|_| self.show_group_members) {
+            Some((
+                "group_members",
+                panel("group_members")
+                    .show_inside(ui, |ui| {
+                        slid_in(ui, dx, |ui| {
+                            side_surface(&ctx, ui, &t);
+                            hairline(ui);
+                            self.group_member_list_ui(ui, ch)
+                        })
                     })
-                });
+                    .response
+                    .rect,
+            ))
         } else if in_guild_text && self.show_members {
-            SidePanel::right("member_list")
-                .exact_width(MEMBERS)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(Frame::none().fill(t.page(t.bg_primary)))
-                .show_inside(ui, |ui| {
-                    slid_in(ui, slide, |ui| {
-                        side_surface(&ctx, ui, &t);
-                        // Discord's hairline down its left edge.
-                        let r = ui.max_rect();
-                        ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0_f32, t.border_subtle));
-                        self.member_list_ui(ui)
+            Some((
+                "member_list",
+                panel("member_list")
+                    .show_inside(ui, |ui| {
+                        slid_in(ui, dx, |ui| {
+                            side_surface(&ctx, ui, &t);
+                            hairline(ui);
+                            self.member_list_ui(ui)
+                        })
                     })
-                });
+                    .response
+                    .rect,
+            ))
         } else if let Some(user) = self.dm_recipient().filter(|_| self.show_dm_profile && dm_profile_fits(&ctx)) {
             // Discord's 320 px aside over the chat's own background, the
             // profile card floating inside it.
-            SidePanel::right("dm_profile")
+            let rect = layout::side_panel(!left, "dm_profile")
                 .exact_width(320.0)
                 .resizable(false)
                 .show_separator_line(false)
@@ -654,7 +756,25 @@ impl LiteCord {
                 .show_inside(ui, |ui| {
                     side_surface(&ctx, ui, &t);
                     self.dm_profile_panel(ui, &user)
-                });
+                })
+                .response
+                .rect;
+            self.aside_rect = Some(rect);
+            None
+        } else {
+            None
+        };
+        // A member list resized in the layout editor: saved when let go.
+        if let Some((id, rect)) = shown {
+            self.aside_rect = Some(rect);
+            if let Some(r) = ctx.read_response(egui::Id::new(id).with("__resize")) {
+                if r.dragged() {
+                    self.prefs.window.layout.members_width = rect.width().round();
+                }
+                if r.drag_stopped() {
+                    crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
+                }
+            }
         }
     }
 
@@ -695,22 +815,29 @@ impl LiteCord {
     /// panel's height + 8 − 16), so nothing shows beside or below the panel.
     /// Over the see-through window they end at its top edge instead: the
     /// card lets the window show through, not the rows under it.
-    pub fn lists_bottom_gap(&self) -> f32 {
-        if self.prefs.window.hide_channel_list {
-            return 8.0;
+    /// (Under the panel at the top of the lists instead, they start 8 px
+    /// under it; a list it isn't over keeps 8 px at its bottom.) `servers`:
+    /// asked for the server list, whose column starts at `column_top`.
+    /// Returns (top, bottom).
+    pub fn lists_gaps(&self, servers: bool, column_top: f32) -> (f32, f32) {
+        let lay = &self.prefs.window.layout;
+        if self.prefs.window.hide_channel_list || (servers && !lay.lists_together()) {
+            return (0.0, 8.0);
+        }
+        if lay.user_panel_top {
+            // (Last frame's panel: the lists are laid out before it's placed.)
+            let below = self.user_panel_at.map_or(column_top, |p| p.bottom() + 8.0);
+            return ((below - column_top).max(0.0), 8.0);
         }
         let under = if self.theme.glass { 0.0 } else { 16.0 };
-        self.user_panel_height() + 8.0 - under
+        (0.0, self.user_panel_height() + 8.0 - under)
     }
 
-    fn floating_user_panel(&mut self, ctx: &egui::Context, sidebar_right: f32) {
+    /// The user panel at `rect` (`layout::user_panel_rect`).
+    fn floating_user_panel(&mut self, ctx: &egui::Context, rect: Rect) {
         let t = self.theme.clone();
-        let screen = ctx.screen_rect();
         // In a call, Discord's "Voice Connected" box sits on top of it.
         let in_voice = self.voice.is_some();
-        let h = self.user_panel_height();
-        // 8 px in from the window's left edge and the sidebar's right edge.
-        let rect = Rect::from_min_size(pos2(screen.left() + 8.0, screen.bottom() - 8.0 - h), vec2((sidebar_right - screen.left() - 16.0).max(200.0), h));
         egui::Area::new(egui::Id::new("floating_user_panel"))
             .order(Order::Middle)
             .fixed_pos(rect.min)
@@ -794,16 +921,27 @@ impl LiteCord {
     }
 }
 
-/// Lays `add` out `dx` points right of where `ui` would put it, cut off at
-/// `ui`'s edge: a side panel sliding in. (Always in a child, so the panel's
-/// widgets keep their ids when the slide ends.)
+/// Lays `add` out `dx` points right (left, if negative) of where `ui` would
+/// put it, cut off at `ui`'s edge: a side panel sliding in. (Always in a
+/// child, so the panel's widgets keep their ids when the slide ends.)
 fn slid_in<R>(ui: &mut Ui, dx: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let full = ui.max_rect();
-    let mut inner = ui.new_child(egui::UiBuilder::new().id_salt("slid_in").max_rect(full.translate(vec2(dx.max(0.0).round(), 0.0))).layout(*ui.layout()));
+    let mut inner = ui.new_child(egui::UiBuilder::new().id_salt("slid_in").max_rect(full.translate(vec2(dx.round(), 0.0))).layout(*ui.layout()));
     inner.set_clip_rect(full.intersect(ui.clip_rect()));
     let r = add(&mut inner);
     ui.advance_cursor_after_rect(full);
     r
+}
+
+/// The layout editor's glyph: a window split into three columns (painted,
+/// like the caption glyphs, so every platform has it).
+fn paint_layout_glyph(p: &egui::Painter, m: egui::Pos2, c: Color32) {
+    let stroke = Stroke::new(1.5_f32, c);
+    let r = Rect::from_center_size(m, vec2(16.0, 13.0));
+    p.rect_stroke(r, 2.0, stroke);
+    for x in [r.left() + 4.5, r.right() - 5.0] {
+        p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], stroke);
+    }
 }
 
 /// A title bar button's glyph (`cmd` 0 close, 1 maximize or restore, 2

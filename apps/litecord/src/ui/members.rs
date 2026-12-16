@@ -212,7 +212,11 @@ impl LiteCord {
             }
         }
         if let Some((user, at)) = open {
-            self.open_profile(user, Some(gid), at - vec2(352.0, 0.0));
+            // Beside the list, toward the window's middle (the layout
+            // editor can put the list left of the chat).
+            let list = ui.max_rect();
+            let at = if list.center().x < ui.ctx().screen_rect().center().x { egui::pos2(list.right() + 12.0, at.y) } else { at - vec2(352.0, 0.0) };
+            self.open_profile(user, Some(gid), at);
         }
         if let Some((user, at)) = menu {
             self.open_member_menu(gid, user, at);

@@ -477,6 +477,8 @@ impl LiteCord {
         let live = self.go_live.is_some();
 
         let (pivot, pos) = match kind {
+            // (Below a user panel at the top of the lists.)
+            VoiceMenuKind::Input | VoiceMenuKind::Output if menu.anchor.center().y < self.ctx.screen_rect().center().y => (Align2::LEFT_TOP, pos2(menu.anchor.left(), menu.anchor.bottom() + 4.0)),
             VoiceMenuKind::Input | VoiceMenuKind::Output => (Align2::LEFT_BOTTOM, pos2(menu.anchor.left(), menu.anchor.top() - 4.0)),
             VoiceMenuKind::CallMic => (Align2::CENTER_BOTTOM, pos2(menu.anchor.center().x, menu.anchor.top() - 8.0)),
             VoiceMenuKind::CallMore => (Align2::RIGHT_BOTTOM, pos2(menu.anchor.right(), menu.anchor.top() - 8.0)),
