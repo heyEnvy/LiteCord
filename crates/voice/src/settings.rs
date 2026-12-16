@@ -253,6 +253,9 @@ pub(crate) struct Processing {
     echo: Option<Box<crate::echo::Canceller>>,
     agc: Option<crate::agc::Agc>,
     denoiser: Option<Box<nnnoiseless::DenoiseState<'static>>>,
+    /// DeepFilterNet3 on its own thread: once loaded it denoises in RNNoise's place
+    /// (RNNoise still detects speech, and covers the few hundred ms it takes to load).
+    deep: Option<DeepFilter>,
     /// RNNoise's speech probability for the last frame (the larger of its two hops); 0
     /// while Voice Isolation is off.
     speech: f32,
@@ -287,6 +290,8 @@ impl Processing {
         };
         if ISOLATION.load(Ordering::Acquire) {
             const HOP: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
+            // DeepFilterNet denoises the frame as it came in, not RNNoise's result.
+            let input_frame = *frame;
             let denoiser = self
                 .denoiser
                 .get_or_insert_with(nnnoiseless::DenoiseState::new);
@@ -309,18 +314,155 @@ impl Processing {
                 }
             }
             self.speech = if speech.is_finite() { speech } else { 0.0 };
+            self.deep_filter(frame, &input_frame);
         } else {
             self.denoiser = None;
+            // (DeepFilterNet3 stays loaded until the call ends, so toggling doesn't reload it.)
+            if let Some(deep) = &mut self.deep {
+                deep.pause();
+            }
             self.speech = 0.0;
         }
         scale(frame, input_gain());
         raised
     }
 
+    /// Replace `frame` (RNNoise's result) with DeepFilterNet3's denoising of `noisy`, once
+    /// it is loaded; starts it on first use. When it's late or failed, RNNoise's result stays.
+    fn deep_filter(&mut self, frame: &mut Frame, noisy: &Frame) {
+        if let Some(out) = self.deep.get_or_insert_with(DeepFilter::start).denoise(noisy) {
+            for (sample, denoised) in frame.iter_mut().zip(out) {
+                *sample = if denoised.is_finite() { denoised.clamp(-1.0, 1.0) } else { 0.0 };
+            }
+        }
+    }
+
     /// Whether the last frame sounded like speech to RNNoise (always false while Voice
     /// Isolation is off).
     pub fn speech(&self) -> bool {
         self.speech >= SPEECH_PROBABILITY
+    }
+}
+
+/// DeepFilterNet3 running on its own thread (its model isn't `Send`), fed whole 20 ms
+/// frames through lock-free rings, one frame behind so the audio thread never waits. Stops
+/// when dropped (the rings are abandoned).
+struct DeepFilter {
+    input: rtrb::Producer<f32>,
+    output: rtrb::Consumer<f32>,
+    worker: std::thread::Thread,
+    /// 0 loading, 1 ready, 2 failed.
+    state: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// The previous frame went to it (false at first and after a pause).
+    fed: bool,
+}
+
+const FRAME: usize = 960;
+
+impl DeepFilter {
+    fn start() -> Self {
+        use std::sync::atomic::AtomicU8;
+        let (input, mut from_audio) = rtrb::RingBuffer::<f32>::new(FRAME * 4);
+        let (mut to_audio, output) = rtrb::RingBuffer::<f32>::new(FRAME * 4);
+        let state = std::sync::Arc::new(AtomicU8::new(0));
+        let shared = state.clone();
+        let spawned = std::thread::Builder::new().name("deepfilter".into()).spawn(move || {
+            let started = std::time::Instant::now();
+            let mut model = match df::tract::DfTract::new(df::tract::DfParams::default(), &df::tract::RuntimeParams::default_with_ch(1)) {
+                Ok(m) if m.hop_size > 0 && FRAME % m.hop_size == 0 => m,
+                Ok(_) => {
+                    log::warn!("voice isolation: DeepFilterNet3 has an unexpected hop size; RNNoise stays");
+                    return shared.store(2, Ordering::Release);
+                }
+                Err(e) => {
+                    log::warn!("voice isolation: DeepFilterNet3 didn't load ({e:#}); RNNoise stays");
+                    return shared.store(2, Ordering::Release);
+                }
+            };
+            log::info!("voice isolation: DeepFilterNet3 ready after {} ms", started.elapsed().as_millis());
+            // Late here is a gap in your voice, like the other audio threads.
+            let _realtime = crate::timer::Realtime::acquire("noise suppression");
+            shared.store(1, Ordering::Release);
+            let hop = model.hop_size;
+            let (mut noisy, mut clean) = ([0.0f32; FRAME], [0.0f32; FRAME]);
+            while !from_audio.is_abandoned() {
+                std::thread::park_timeout(std::time::Duration::from_millis(100));
+                while from_audio.slots() >= FRAME {
+                    let Ok(chunk) = from_audio.read_chunk(FRAME) else { break };
+                    let (a, b) = chunk.as_slices();
+                    noisy[..a.len()].copy_from_slice(a);
+                    noisy[a.len()..].copy_from_slice(b);
+                    chunk.commit_all();
+                    for (n, c) in noisy.chunks_exact(hop).zip(clean.chunks_exact_mut(hop)) {
+                        let (Ok(n), Ok(c)) = (ndarray::ArrayView2::from_shape((1, hop), n), ndarray::ArrayViewMut2::from_shape((1, hop), c)) else {
+                            return shared.store(2, Ordering::Release);
+                        };
+                        if let Err(e) = model.process(n, c) {
+                            log::warn!("voice isolation: DeepFilterNet3 failed ({e:#}); RNNoise takes over");
+                            return shared.store(2, Ordering::Release);
+                        }
+                    }
+                    // Whole frames only, so the audio side never reads half of one.
+                    if let Ok(slot) = to_audio.write_chunk_uninit(FRAME) {
+                        let _ = slot.fill_from_iter(clean.iter().copied());
+                    }
+                }
+            }
+        });
+        let worker = match spawned {
+            Ok(handle) => handle.thread().clone(),
+            Err(_) => {
+                log::warn!("voice isolation: couldn't start DeepFilterNet3; RNNoise stays");
+                state.store(2, Ordering::Release);
+                std::thread::current()
+            }
+        };
+        Self { input, output, worker, state, fed: false }
+    }
+
+    fn ready(&self) -> bool {
+        self.state.load(Ordering::Acquire) == 1
+    }
+
+    /// Isolation went off: what it still holds is from before.
+    fn pause(&mut self) {
+        self.fed = false;
+    }
+
+    fn drop_frames(&mut self, keep: usize) {
+        let extra = self.output.slots().saturating_sub(keep * FRAME) / FRAME * FRAME;
+        if extra > 0 {
+            if let Ok(c) = self.output.read_chunk(extra) {
+                c.commit_all();
+            }
+        }
+    }
+
+    /// The previous frame denoised (one frame of delay), after taking `noisy` for the next.
+    /// `None` while it isn't running yet (or failed) and on the first frame after a pause:
+    /// RNNoise's result is used then. A frame it's late with is silence rather than
+    /// RNNoise's, which isn't in step with it.
+    fn denoise(&mut self, noisy: &Frame) -> Option<Frame> {
+        if !self.ready() {
+            return None;
+        }
+        // At most one frame waiting: more would put your voice behind.
+        self.drop_frames(if self.fed { 1 } else { 0 });
+        let was_fed = std::mem::replace(&mut self.fed, false);
+        if let Ok(slot) = self.input.write_chunk_uninit(FRAME) {
+            let _ = slot.fill_from_iter(noisy.iter().copied());
+            self.fed = true;
+            self.worker.unpark();
+        }
+        let Ok(chunk) = self.output.read_chunk(FRAME) else {
+            return was_fed.then_some([0.0; FRAME]);
+        };
+        let (a, b) = chunk.as_slices();
+        let mut out: Frame = [0.0; FRAME];
+        out[..a.len()].copy_from_slice(a);
+        out[a.len()..].copy_from_slice(b);
+        chunk.commit_all();
+        Some(out)
     }
 }
 
@@ -477,6 +619,45 @@ mod tests {
         }
         assert!(!processing.speech(), "steady noise isn't speech");
         ISOLATION.store(false, Ordering::Release);
+    }
+
+    #[test]
+    fn deep_filter_takes_over_once_loaded_and_quietens_noise() {
+        let _serial = test_serial();
+        let mut processing = Processing::default();
+        ISOLATION.store(true, Ordering::Release);
+        let mut seed = 1u32;
+        let mut noise = || -> Frame {
+            std::array::from_fn(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.2
+            })
+        };
+        // RNNoise covers the frames until the model is ready.
+        let started = std::time::Instant::now();
+        while !processing.deep.as_ref().is_some_and(DeepFilter::ready) {
+            assert!(started.elapsed().as_secs() < 30, "DeepFilterNet3 never loaded");
+            let mut f = noise();
+            processing.apply(&mut f);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (mut before, mut after) = (0.0f32, 0.0f32);
+        for i in 0..100 {
+            // (Real frames come 20 ms apart; the worker answers in well under that.)
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let mut f = noise();
+            let energy = f.iter().map(|s| s * s).sum::<f32>();
+            processing.apply(&mut f);
+            assert!(f.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+            if i >= 50 {
+                before += energy;
+                after += f.iter().map(|s| s * s).sum::<f32>();
+            }
+        }
+        assert!(after < before / 4.0, "noise {before} became {after}");
+        ISOLATION.store(false, Ordering::Release);
+        processing.apply(&mut noise());
+        assert!(processing.deep.is_some(), "turning it off keeps the model until the call ends");
     }
 
     #[test]

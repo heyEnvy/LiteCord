@@ -86,6 +86,8 @@ pub enum UiAction {
     Dismiss { channel: Id, msg: Id },
     /// Vote in a poll (an empty list takes your votes back).
     PollVote { channel: Id, msg: Id, answers: Vec<u32> },
+    /// Who voted for a poll's answer (by its place in the list).
+    OpenPollVoters { channel: Id, msg: Id, answer: usize },
     /// An AutoMod alert's buttons: lift the mention-raid restrictions
     /// (true) or open the server's settings (false).
     AutoMod { guild: Id, clear_raid: bool },
@@ -1703,6 +1705,7 @@ impl LiteCord {
             UiAction::InviteJoin { key, msg, channel } => self.join_invite(&key, Some((msg, channel)), None),
             UiAction::InviteGo(key) => self.go_to_invite(&key),
             UiAction::PollVote { channel, msg, answers } => self.vote_poll(channel, msg, answers),
+            UiAction::OpenPollVoters { channel, msg, answer } => self.open_poll_voters(channel, msg, answer),
             UiAction::AutoMod { guild, clear_raid: true } => {
                 self.api("automod_clear_raid", reqwest::Method::POST, format!("/guilds/{guild}/auto-moderation/clear-mention-raid"), None);
                 self.toast(crate::i18n::tr("Removing the restrictions…"), false);

@@ -798,8 +798,54 @@ async fn end_session(http: Http, done: Option<std::sync::mpsc::Sender<()>>) {
     }
 }
 
+/// The voice regions nearest you, nearest first, as Discord's latency service
+/// lists them for your address. Sent with every join (`preferred_regions`,
+/// like Discord's client): without them Discord may put the call on a voice
+/// server across the world, and every join and switch waits on the distance.
+static RTC_REGIONS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The region names from `https://latency.discord.media/rtc`, in its order.
+fn rtc_regions(body: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<serde_json::Value>>(body)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| r["region"].as_str().filter(|s| !s.is_empty() && s.len() < 40).map(String::from))
+        .take(5)
+        .collect()
+}
+
+/// Asking now (at startup, or again at a join while the last ask failed).
+static RTC_ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn fetch_rtc_regions() {
+    if RTC_ASKING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    tokio::spawn(async {
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                RTC_ASKING.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+        let _done = Done;
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build();
+        let body = match client {
+            Ok(c) => match c.get("https://latency.discord.media/rtc").send().await {
+                Ok(r) => r.text().await.unwrap_or_default(),
+                Err(e) => return log::info!("voice: couldn't ask for the nearest voice regions ({e})"),
+            },
+            Err(_) => return,
+        };
+        let regions = rtc_regions(&body);
+        log::info!("voice: nearest voice regions {regions:?}");
+        *RTC_REGIONS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = regions;
+    });
+}
+
 async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     load_client_identity();
+    fetch_rtc_regions();
     // Dev aids: LITECORD_CAPABILITIES=<number|none> picks what IDENTIFY sends;
     // LITECORD_DUMP_SHAPES=<folder> records the shape of gateway events there.
     if let Ok(c) = crate::diagnostics::dev_var("LITECORD_CAPABILITIES") {
@@ -819,7 +865,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     // Your camera is on in the call (voice states say so: `self_video`).
     let mut video_on = false;
     let voice_state = |guild: Option<Id>, channel: Option<Id>, mute: bool, deaf: bool, video: bool| {
-        serde_json::json!({
+        let mut op = serde_json::json!({
             "op": 4,
             "d": {
                 "guild_id": guild.map(|g| g.to_string()),
@@ -828,7 +874,16 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 "self_deaf": deaf,
                 "self_video": video,
             }
-        })
+        });
+        let regions = RTC_REGIONS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if channel.is_some() && regions.is_empty() {
+            // (Offline at startup: ask again, for the joins after this one.)
+            fetch_rtc_regions();
+        }
+        if channel.is_some() && !regions.is_empty() {
+            op["d"]["preferred_regions"] = serde_json::json!(*regions);
+        }
+        op
     };
     // Per-person volumes (and local mutes as 0), applied to every call.
     let mut user_volumes: std::collections::HashMap<u64, f32> = std::collections::HashMap::new();
@@ -2092,5 +2147,17 @@ mod theme_link_tests {
         assert_eq!(css_link_in(page).as_deref(), Some("https://cdn.jsdelivr.net/gh/LuckFire/amoled-cord@abc/clients/amoled-cord.theme.css"));
         assert_eq!(css_link_in("<a href=\"https://github.com/LuckFire/amoled-cord\">repo</a>"), None);
         assert_eq!(css_link_in("https://github.com/a/b/blob/c/x.theme.css<"), Some("https://github.com/a/b/blob/c/x.theme.css".into()));
+    }
+}
+
+#[cfg(test)]
+mod rtc_region_tests {
+    use super::rtc_regions;
+
+    #[test]
+    fn the_nearest_regions_come_in_the_latency_services_order() {
+        let body = r#"[{"region":"brussels","ips":["1.2.3.4"]},{"region":"rotterdam","ips":[]},{"ips":[]},{"region":""}]"#;
+        assert_eq!(rtc_regions(body), ["brussels", "rotterdam"]);
+        assert!(rtc_regions("<html>error</html>").is_empty());
     }
 }

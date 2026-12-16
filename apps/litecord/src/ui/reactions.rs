@@ -10,8 +10,19 @@ use eframe::egui::{self, pos2, vec2, Align2, CursorIcon, FontId, Frame, Key, Mar
 pub struct ReactionsDialog {
     pub channel: Id,
     pub msg: Id,
-    /// Which of the message's reactions is shown.
+    /// Which of the message's reactions (or poll answers) is shown.
     pub selected: usize,
+    /// A poll's voters, one answer at a time, in place of reactions.
+    pub poll: bool,
+}
+
+/// One entry down the left: a reaction, or a poll answer.
+struct Item {
+    image: Option<String>,
+    label: String,
+    count: u32,
+    tag: String,
+    path: String,
 }
 
 /// Where the full list of who used a reaction is kept.
@@ -37,43 +48,80 @@ impl LiteCord {
             .and_then(|l| l.list.iter().find(|m| m.id == msg))
             .and_then(|m| emoji.and_then(|e| m.reactions.iter().position(|r| r.emoji.same(e))))
             .unwrap_or(0);
-        self.reactions_dialog = Some(ReactionsDialog { channel, msg, selected });
+        self.reactions_dialog = Some(ReactionsDialog { channel, msg, selected, poll: false });
+    }
+
+    /// Open the dialog on who voted for a poll's answer `selected`.
+    pub fn open_poll_voters(&mut self, channel: Id, msg: Id, selected: usize) {
+        self.reactions_dialog = Some(ReactionsDialog { channel, msg, selected, poll: true });
     }
 
     pub fn reactions_dialog_ui(&mut self, ctx: &egui::Context) {
         let Some(d) = &self.reactions_dialog else { return };
-        let (channel, msg, mut selected) = (d.channel, d.msg, d.selected);
+        let (channel, msg, mut selected, poll) = (d.channel, d.msg, d.selected, d.poll);
         let t = self.theme.clone();
         let message = self.store.messages.get(&channel).and_then(|l| l.list.iter().find(|m| m.id == msg));
+        let items: Vec<Item> = match message {
+            Some(m) if poll => m.poll.as_ref().map_or_else(Vec::new, |p| {
+                p.answers
+                    .iter()
+                    .map(|a| {
+                        let count = p.votes(a.answer_id).0;
+                        Item {
+                            image: a.poll_media.emoji.as_ref().and_then(emoji_image),
+                            label: a.poll_media.text.clone().unwrap_or_default(),
+                            count,
+                            tag: format!("pollv:{msg}:{}:{count}", a.answer_id),
+                            path: format!("/channels/{channel}/polls/{msg}/answers/{}?limit=100", a.answer_id),
+                        }
+                    })
+                    .collect()
+            }),
+            Some(m) => m
+                .reactions
+                .iter()
+                .map(|r| {
+                    let name = r.emoji.name.clone().unwrap_or_default();
+                    let spec = match r.emoji.id {
+                        Some(id) => format!("{name}:{id}"),
+                        None => name,
+                    };
+                    let spec: String = url::form_urlencoded::byte_serialize(spec.as_bytes()).collect();
+                    Item {
+                        image: emoji_image(&r.emoji),
+                        label: String::new(),
+                        count: r.count,
+                        tag: list_tag(msg, &r.emoji, r.count),
+                        path: format!("/channels/{channel}/messages/{msg}/reactions/{spec}?limit=100&type=0"),
+                    }
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         // The message (or its last reaction) is gone: nothing to show.
-        let Some(reactions) = message.map(|m| m.reactions.clone()).filter(|r| !r.is_empty()) else {
+        if items.is_empty() {
             self.reactions_dialog = None;
             return;
-        };
+        }
         let guild = message.and_then(|m| m.guild_id).or_else(|| self.store.channels.get(&channel).and_then(|c| c.guild_id));
-        selected = selected.min(reactions.len() - 1);
-        let current = reactions[selected].clone();
-        let tag = list_tag(msg, &current.emoji, current.count);
-        // Fetch who reacted (up to Discord's page of 100). Discord web doesn't
-        // ask in a server you only preview: the list stays empty there.
+        selected = selected.min(items.len() - 1);
+        let current = &items[selected];
+        // Fetch who reacted or voted (up to Discord's page of 100). Discord web
+        // doesn't ask in a server you only preview: the list stays empty there.
         let lurking = self.store.lurking_in(channel);
         if !lurking {
-            let name = current.emoji.name.clone().unwrap_or_default();
-            let spec = match current.emoji.id {
-                Some(id) => format!("{name}:{id}"),
-                None => name,
-            };
-            let spec: String = url::form_urlencoded::byte_serialize(spec.as_bytes()).collect();
-            self.api_get_once(&tag, format!("/channels/{channel}/messages/{msg}/reactions/{spec}?limit=100&type=0"));
+            self.api_get_once(&current.tag, current.path.clone());
         }
         let users: Option<Result<Vec<User>, String>> = if lurking {
             Some(Ok(Vec::new()))
         } else {
-            self.api_result(&tag).map(|r| match r {
-                Ok(v) => serde_json::from_value::<Vec<User>>(v.clone()).map_err(|e| e.to_string()),
+            self.api_result(&current.tag).map(|r| match r {
+                // (Poll voters come wrapped: `{"users": [...]}`.)
+                Ok(v) => serde_json::from_value::<Vec<User>>(if poll { v["users"].clone() } else { v.clone() }).map_err(|e| e.to_string()),
                 Err(e) => Err(e.clone()),
             })
         };
+        let left_w = if poll { 180.0 } else { 104.0 };
 
         let screen = ctx.screen_rect();
         let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -88,7 +136,7 @@ impl LiteCord {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 // Header: title and ✕.
                 let (head, _) = ui.allocate_exact_size(vec2(size.x, 56.0), Sense::hover());
-                ui.painter().text(pos2(head.left() + 16.0, head.center().y), Align2::LEFT_CENTER, "Reactions", bold_font(20.0), t.header_primary);
+                ui.painter().text(pos2(head.left() + 16.0, head.center().y), Align2::LEFT_CENTER, crate::i18n::tr(if poll { "Poll Votes" } else { "Reactions" }), bold_font(20.0), t.header_primary);
                 let x = Rect::from_center_size(pos2(head.right() - 28.0, head.center().y), vec2(32.0, 32.0));
                 let xr = ui.interact(x, ui.id().with("close"), Sense::click());
                 ui.painter().text(x.center(), Align2::CENTER_CENTER, icon::CLOSE, icon_font(14.0), if xr.hovered() { t.interactive_hover } else { t.interactive_normal });
@@ -98,28 +146,31 @@ impl LiteCord {
                 let body_h = size.y - 57.0;
                 ui.horizontal_top(|ui| {
                     // Left: one pill per reaction.
-                    ui.allocate_ui_with_layout(vec2(104.0, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.set_width(104.0);
+                    ui.allocate_ui_with_layout(vec2(left_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(left_w);
                         ui.set_height(body_h);
-                        ScrollArea::vertical().id_salt("reactions_left").max_width(104.0).max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
+                        ScrollArea::vertical().id_salt("reactions_left").max_width(left_w).max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
                             ui.add_space(8.0);
-                            for (i, r) in reactions.iter().enumerate() {
-                                let (row, resp) = ui.allocate_exact_size(vec2(104.0, 36.0), Sense::click());
+                            for (i, r) in items.iter().enumerate() {
+                                let (row, resp) = ui.allocate_exact_size(vec2(left_w, 36.0), Sense::click());
                                 let pill = row.shrink2(vec2(8.0, 2.0));
                                 let on = i == selected;
                                 if on || resp.hovered() {
                                     ui.painter().rect_filled(pill, 8.0, crate::style::rgba(151, 151, 159, if on { 61 } else { 31 }));
                                 }
-                                if let Some(url) = emoji_image(&r.emoji) {
-                                    egui::Image::new(url).paint_at(ui, Rect::from_center_size(pos2(pill.left() + 20.0, pill.center().y), vec2(20.0, 20.0)));
+                                let mut x = pill.left() + 10.0;
+                                if let Some(url) = &r.image {
+                                    egui::Image::new(url.as_str()).paint_at(ui, Rect::from_center_size(pos2(x + 10.0, pill.center().y), vec2(20.0, 20.0)));
+                                    x += 28.0;
                                 }
-                                ui.painter().text(
-                                    pos2(pill.left() + 38.0, pill.center().y),
-                                    Align2::LEFT_CENTER,
-                                    r.count.to_string(),
-                                    bold_font(14.0),
-                                    if on { t.header_primary } else { t.interactive_normal },
-                                );
+                                let c = if on { t.header_primary } else { t.interactive_normal };
+                                let n = ui.painter().text(pos2(pill.right() - 10.0, pill.center().y), Align2::RIGHT_CENTER, r.count.to_string(), bold_font(14.0), c);
+                                if !r.label.is_empty() {
+                                    let mut job = egui::text::LayoutJob::simple_singleline(r.label.clone(), FontId::proportional(14.0), c);
+                                    job.wrap = egui::text::TextWrapping::truncate_at_width((n.left() - 6.0 - x).max(0.0));
+                                    let g = ui.fonts(|f| f.layout_job(job));
+                                    ui.painter().galley(pos2(x, pill.center().y - g.size().y / 2.0), g, c);
+                                }
                                 if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                     selected = i;
                                 }
@@ -130,7 +181,7 @@ impl LiteCord {
                     let (line, _) = ui.allocate_exact_size(vec2(1.0, body_h), Sense::hover());
                     ui.painter().rect_filled(line, 0.0, t.border_subtle);
                     // Right: who reacted.
-                    let right_w = size.x - 105.0;
+                    let right_w = size.x - left_w - 1.0;
                     ui.allocate_ui_with_layout(vec2(right_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.set_width(right_w);
                         ui.set_height(body_h);
@@ -145,7 +196,7 @@ impl LiteCord {
                                     ui.add_space(16.0);
                                     ui.horizontal(|ui| {
                                         ui.add_space(16.0);
-                                        ui.label(RichText::new(crate::i18n::trf("Couldn't load who reacted: {e}", &[("e", &e)])).size(14.0).color(t.text_muted));
+                                        ui.label(RichText::new(if poll { crate::i18n::trf("Couldn't load who voted: {e}", &[("e", &e)]) } else { crate::i18n::trf("Couldn't load who reacted: {e}", &[("e", &e)]) }).size(14.0).color(t.text_muted));
                                     });
                                 }
                                 Some(Ok(list)) => {

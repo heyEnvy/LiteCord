@@ -38,6 +38,16 @@ cpal = { version = "=0.18.2", default-features = false }
 # LiteCord: "Voice Isolation" noise suppression (pure-Rust RNNoise port, BSD-3-Clause).
 # No default features: those build its command-line tool.
 nnnoiseless = { version = "=0.5.2", default-features = false }
+# LiteCord: Voice Isolation's DeepFilterNet3 (MIT OR Apache-2.0), with its model built in
+# (about 8 MB). Loaded off the audio thread while isolation is on in a call; RNNoise above
+# still gives the speech detection and covers the moment it loads. tract stays at 0.21.4,
+# the version libDF's own lock file uses (later 0.21 releases moved to ndarray 0.16).
+deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b", default-features = false, features = ["tract", "default-model"] }
+ndarray = "=0.15.6"
+tract-core = "=0.21.4"
+tract-onnx = "=0.21.4"
+tract-pulse = "=0.21.4"
+tract-hir = "=0.21.4"
 # LiteCord: "Echo Cancellation" (WebRTC's AEC3 as a pure-Rust port, BSD-3-Clause); no C++
 # or build script.
 sonora = "=0.3.0"

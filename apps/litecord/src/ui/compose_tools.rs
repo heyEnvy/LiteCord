@@ -980,7 +980,11 @@ impl LiteCord {
                     }
                     let (votes, mine) = poll.votes(a.answer_id);
                     let picked = sel.contains(&a.answer_id);
-                    let (row, resp) = ui.allocate_exact_size(vec2(w - 32.0, 46.0), if results { Sense::hover() } else { Sense::click() });
+                    let (row, resp) = ui.allocate_exact_size(vec2(w - 32.0, 46.0), Sense::click());
+                    // With results showing, an answer opens who voted for it.
+                    if results && votes > 0 && resp.clicked() {
+                        actions.push(UiAction::OpenPollVoters { channel: m.channel_id, msg: m.id, answer: i });
+                    }
                     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                     let p = ui.painter();
                     if results {
