@@ -1012,7 +1012,7 @@
   "Customize Your Server": "Přizpůsob si svůj server",
   "Customize your profile": "Přizpůsob si svůj profil",
   "Cut": "Vyjmout",
-  "Cuts background noise (RNNoise).": "Potlačuje hluk na pozadí (RNNoise).",
+  "Cuts background noise (DeepFilterNet3).": "Potlačuje hluk na pozadí (DeepFilterNet3).",
   "Czech": "Čeština",
   "DEFAULT LAYOUT": "Výchozí rozvržení",
   "DEFAULT NOTIFICATION SETTINGS": "Výchozí nastavení oznámení",

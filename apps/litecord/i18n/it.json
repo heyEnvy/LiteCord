@@ -1007,7 +1007,7 @@
   "Customize Your Server": "Personalizza il tuo server",
   "Customize your profile": "Personalizza il tuo profilo",
   "Cut": "Taglia",
-  "Cuts background noise (RNNoise).": "Elimina i rumori di fondo (RNNoise).",
+  "Cuts background noise (DeepFilterNet3).": "Elimina i rumori di fondo (DeepFilterNet3).",
   "Czech": "Ceco",
   "DEFAULT LAYOUT": "Layout predefinito",
   "DEFAULT NOTIFICATION SETTINGS": "Impostazioni modifiche predefinite",

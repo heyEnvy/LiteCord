@@ -1,5 +1,5 @@
 // LiteCord addition (not from Serein); MIT OR Apache-2.0 like the rest of the crate.
-//! Audio preferences shared by every call (Settings → Voice & Video): which microphone and
+//! Audio preferences shared by every call (Settings â†’ Voice & Video): which microphone and
 //! speakers, their volumes, echo cancellation and "Voice Isolation" noise suppression, plus
 //! the device list and the settings page's mic test.
 //!
@@ -355,9 +355,13 @@ struct DeepFilter {
     state: std::sync::Arc<std::sync::atomic::AtomicU8>,
     /// The previous frame went to it (false at first and after a pause).
     fed: bool,
+    /// Frames it was too late with (silence instead).
+    late: u32,
 }
 
 const FRAME: usize = 960;
+/// The longest the audio thread waits for a frame in a burst; past it the frame is silence.
+const DEEP_WAIT: std::time::Duration = std::time::Duration::from_millis(5);
 
 impl DeepFilter {
     fn start() -> Self {
@@ -417,7 +421,7 @@ impl DeepFilter {
                 std::thread::current()
             }
         };
-        Self { input, output, worker, state, fed: false }
+        Self { input, output, worker, state, fed: false, late: 0 }
     }
 
     fn ready(&self) -> bool {
@@ -454,7 +458,19 @@ impl DeepFilter {
             self.fed = true;
             self.worker.unpark();
         }
+        // The microphone hands over frames in bursts: then the previous one may still be in
+        // the works (about 0.6 ms each), as long as it would take on this thread.
+        let asked = std::time::Instant::now();
+        while was_fed && self.output.slots() < FRAME && asked.elapsed() < DEEP_WAIT && self.ready() {
+            std::thread::yield_now();
+        }
         let Ok(chunk) = self.output.read_chunk(FRAME) else {
+            if was_fed {
+                self.late += 1;
+                if self.late.is_power_of_two() {
+                    log::warn!("voice isolation: DeepFilterNet3 was late with {} frames", self.late);
+                }
+            }
             return was_fed.then_some([0.0; FRAME]);
         };
         let (a, b) = chunk.as_slices();
@@ -655,6 +671,15 @@ mod tests {
             }
         }
         assert!(after < before / 4.0, "noise {before} became {after}");
+        // A burst (frames back to back, as the microphone hands them over) stays sound.
+        for _ in 0..5 {
+            let mut f: Frame = noise();
+            for (i, s) in f.iter_mut().enumerate() {
+                *s += 0.3 * (i as f32 * 220.0 * std::f32::consts::TAU / 48_000.0).sin();
+            }
+            processing.apply(&mut f);
+        }
+        assert_eq!(processing.deep.as_ref().map(|d| d.late), Some(0), "a frame of a burst came out silent");
         ISOLATION.store(false, Ordering::Release);
         processing.apply(&mut noise());
         assert!(processing.deep.is_some(), "turning it off keeps the model until the call ends");

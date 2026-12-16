@@ -1014,7 +1014,7 @@
   "Customize Your Server": "Mukauta palvelintasi",
   "Customize your profile": "Mukauta profiiliasi",
   "Cut": "Leikkaa",
-  "Cuts background noise (RNNoise).": "Vaimentaa taustamelua (RNNoise).",
+  "Cuts background noise (DeepFilterNet3).": "Vaimentaa taustamelua (DeepFilterNet3).",
   "Czech": "tšekki",
   "DEFAULT LAYOUT": "Oletusasettelu",
   "DEFAULT NOTIFICATION SETTINGS": "Oletusilmoitusasetukset",

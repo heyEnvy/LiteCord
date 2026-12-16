@@ -1004,7 +1004,7 @@
   "Customize Your Server": "Passe deinen Server an",
   "Customize your profile": "Passe dein Profil an",
   "Cut": "Ausschneiden",
-  "Cuts background noise (RNNoise).": "Filtert Hintergrundgeräusche heraus (RNNoise).",
+  "Cuts background noise (DeepFilterNet3).": "Filtert Hintergrundgeräusche heraus (DeepFilterNet3).",
   "Czech": "Tschechisch",
   "DEFAULT LAYOUT": "Standard-Layout",
   "DEFAULT NOTIFICATION SETTINGS": "Standard-Benachrichtigungseinstellungen",

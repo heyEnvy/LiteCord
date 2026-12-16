@@ -1152,7 +1152,7 @@ impl LiteCord {
     /// button (web's NOISE_CANCELLATION_POPOUT): 244 px wide, 16 px in, 8 px
     /// apart: the switch (LiteCord's Voice Isolation), what it does, the mic
     /// test, and what powers it. Discord's text, without its Krisp: LiteCord
-    /// suppresses noise with RNNoise. Closes on a click outside or Esc.
+    /// suppresses noise with DeepFilterNet3. Closes on a click outside or Esc.
     fn noise_suppression_popout(&mut self, ctx: &egui::Context, button: Rect) {
         let t = self.theme.clone();
         let strong = bold_font(14.0);
@@ -1197,7 +1197,7 @@ impl LiteCord {
                         ui.label(RichText::new(crate::i18n::tr(e)).size(12.0).color(t.danger));
                     }
                     ui.label(RichText::new(crate::i18n::tr("Powered by")).font(strong.clone()).color(t.header_primary));
-                    ui.label(RichText::new("RNNoise").size(14.0).color(t.text_normal));
+                    ui.label(RichText::new("DeepFilterNet3").size(14.0).color(t.text_normal));
                 });
             });
         if testing {
