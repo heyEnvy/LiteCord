@@ -25,7 +25,7 @@ issue first, so nobody spends a weekend on something that can't be merged.
 
 ## Getting set up
 
-The README's [Quick Start](README.md#quick-start) has the tools and commands for Windows, Linux
+The README's [Quick Start](README.md#build-from-source) has the tools and commands for Windows, Linux
 and macOS. The short version:
 
 ```sh
@@ -84,7 +84,7 @@ code, commented-out blocks, debug output, experiments or personal paths behind. 
 
 ## Rencord plugins
 
-The README's [Writing a plugin](README.md#rencord) shows the plugin API. A plugin lives in
+The README's [Writing a plugin](README.md#litemods) shows the plugin API. A plugin lives in
 `crates/rencord/src/plugins/` and is registered in `plugins::builtin()`.
 
 - Plugins start switched off (`default_enabled: false`). Anything that relaxes a safety prompt,

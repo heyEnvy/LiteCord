@@ -6,22 +6,21 @@
 </picture>
 
 **A lightweight, native Discord client for Windows, Linux and macOS, written in Rust.**<br>
-No Electron, no browser engine: one small program that looks and feels like Discord.
+No Electron and no browser engine: one small program that looks and feels like Discord.
 
-<a href="#downloads">📦 Downloads</a> •
-<a href="#highlights">⚡ Highlights</a> •
-<a href="#showcase">✨ Showcase</a> •
-<a href="#benchmarks">📊 Benchmarks</a> •
-<a href="#quick-start">🛠️ Quick Start</a> •
-<a href="#features">📋 Features</a> •
-<a href="#litemods">🧩 LiteMods</a> •
-<a href="#architecture">🏗️ Architecture</a> •
-<a href="#faq">❓ FAQ</a>
-
+[![Latest release](https://img.shields.io/github/v/release/heyEnvy/LiteCord?label=release&color=5865f2)](https://github.com/heyEnvy/LiteCord/releases/latest)
 ![Rust](https://img.shields.io/badge/rust-1.98%2B-dea584?logo=rust)
 ![UI](https://img.shields.io/badge/ui-egui%20%2F%20OpenGL-e67e22)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20(experimental)-0078d6)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078d6)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-ed4245)](LICENSE)
+
+<a href="#download">Download</a> ·
+<a href="#screenshots">Screenshots</a> ·
+<a href="#features">Features</a> ·
+<a href="#litemods">LiteMods</a> ·
+<a href="#privacy-and-security">Privacy</a> ·
+<a href="#build-from-source">Build</a> ·
+<a href="#faq">FAQ</a>
 
 <img src="docs/screenshots/chat.png" width="900" alt="LiteCord showing a server's chat, channel list and member list">
 
@@ -29,96 +28,128 @@ No Electron, no browser engine: one small program that looks and feels like Disc
 
 > [!NOTE]
 > LiteCord is a fork of [RustCord](https://github.com/VRonGitHub/RustCord) by VRonGitHub, with
-> its own name, look and changes. Credit for the app it's built on goes to RustCord and its
+> its own name, look and changes. Credit for the app it is built on goes to RustCord and its
 > contributors.
 
 > [!WARNING]
 > LiteCord is unofficial and not made or endorsed by Discord. Third-party clients are against
 > Discord's Terms of Service and could get your account flagged. Use it at your own risk.
 
-<a id="downloads"></a>
-## 📦 Downloads
+## Why LiteCord
 
-Everything is on the [Releases](https://github.com/heyEnvy/LiteCord/releases) page.
-Only download LiteCord from there: **LiteCord has no website**, so any other site offering it
-isn't LiteCord's.
+Discord's own app is a web page in a Chromium shell. LiteCord draws the same interface natively
+with [egui](https://github.com/emilk/egui) and OpenGL, so it starts quickly and stays out of the
+way of your games and your RAM.
 
-Releases can't be changed once published and come with GitHub's release attestation, so with
-the [GitHub CLI](https://cli.github.com) you can check that a file is exactly the one published
-here:
+Measured on Windows 11 with version 1.1.1, logged in to a real account and idle in the tray:
+
+| | LiteCord 1.1.1 |
+| --- | --- |
+| Processes | 1 (a WebView2 helper runs only while you log in) |
+| Memory | 36 MB in RAM, 24 MB of it private |
+| CPU, idle | 0% over a 20-second sample |
+| Installer | 84 MB, about the size of the installed program (83 MB), because nothing is compressed |
+
+Memory grows while you are in a call or a busy server. To watch what LiteCord uses, live, open
+**Settings → LiteCord → Process Viewer**.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/transparent.png" alt="The see-through Transparent look over a wallpaper"><br><sub>The Transparent look: a see-through window over your desktop.</sub></td>
+    <td width="50%"><img src="docs/screenshots/layout-custom.png" alt="A custom layout with the member list on the left and the server list, channel list and user panel on the right"><br><sub>Your own layout: the lists and the user panel can sit on either side.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/layout-row.png" alt="The server list as a row across the top of the window"><br><sub>The server list as a row across the top or bottom.</sub></td>
+    <td><img src="docs/screenshots/appearance.png" alt="The Appearance settings with Discord's default and colour themes"><br><sub>Discord's default themes and every Nitro colour theme.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/plugins.png" alt="The LiteMods Plugins page"><br><sub>LiteMods plugins, switched on one by one.</sub></td>
+    <td><img src="docs/screenshots/profile.png" alt="A profile card over the chat"><br><sub>Profile cards laid out like Discord's.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/process-viewer.png" alt="The Process Viewer showing LiteCord's memory, processor use and threads"><br><sub>The Process Viewer shows exactly what LiteCord is using.</sub></td>
+  </tr>
+</table>
+
+<sub>The screenshots are from demo mode (`--demo`), which runs with simulated servers and no account.</sub>
+
+## Download
+
+Everything is on the [Releases](https://github.com/heyEnvy/LiteCord/releases) page. LiteCord has
+no website, so a site offering it anywhere else is not LiteCord's.
+
+Releases cannot be changed after they are published and come with GitHub's release attestation.
+With the [GitHub CLI](https://cli.github.com) you can check that a file is exactly the one
+published here:
 
 ```sh
 gh release verify-asset v<version> <file> -R heyEnvy/LiteCord
 ```
 
-### 🪟 Windows
+### Windows
 
-Windows 10 (1903 or newer) or Windows 11. No administrator rights needed.
+Windows 10 (1903 or newer) or Windows 11. No administrator rights are needed.
 
-#### Option 1 — The installer
-
-Download **`LiteCordSetup-<version>.exe`** from
+**Installer.** Download `LiteCordSetup-<version>.exe` from
 [Releases](https://github.com/heyEnvy/LiteCord/releases/latest) and run it.
 
-- The installer isn't code-signed, so SmartScreen may warn the first time: **More info → Run anyway**.
-- LiteCord then keeps itself up to date (turn that off in **Settings → About**). Running a newer
-  installer updates it too, and your settings and login stay.
-- To check your download against its `.sha256` file, in PowerShell:
+- The installer is not code-signed, so SmartScreen may warn you the first time: choose
+  **More info → Run anyway**.
+- An installed LiteCord keeps itself up to date. Turn that off in **Settings → About**. Running a
+  newer installer also updates it, and your settings and login stay.
+- To check a download against its `.sha256` file, in PowerShell:
 
   ```powershell
   (Get-FileHash -Algorithm SHA256 .\LiteCordSetup-<version>.exe).Hash
   ```
 
-#### Option 2 — Scoop
-
-With [Scoop](https://scoop.sh), in PowerShell:
+**Scoop.** With [Scoop](https://scoop.sh), in PowerShell:
 
 ```powershell
 scoop bucket add litecord https://github.com/heyEnvy/LiteCord
 scoop install litecord/litecord
 ```
 
-Scoop keeps that copy up to date, with `scoop update litecord`.
+Scoop updates that copy with `scoop update litecord`; it does not update itself.
 
-### 🐧 Linux (experimental)
+### Linux (experimental)
 
-Needs a 64-bit distribution from 2022 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch…).
+Needs a 64-bit distribution from 2022 or newer: Ubuntu 22.04+, Debian 12+, Fedora 36+ or Arch.
 
-#### Step 1 — Install WebKitGTK 4.1
+1. Install WebKitGTK 4.1, which the login page needs:
 
-The login page needs it:
+   ```sh
+   sudo apt install libwebkit2gtk-4.1-0   # Ubuntu / Debian
+   sudo dnf install webkit2gtk4.1         # Fedora
+   sudo pacman -S webkit2gtk-4.1          # Arch
+   ```
+
+2. Download `LiteCord-<version>-linux-x86_64.tar.gz` from
+   [Releases](https://github.com/heyEnvy/LiteCord/releases/latest), unpack it and run
+   `install.sh`. It installs LiteCord for your account only (no root) and adds it to your app
+   menu:
+
+   ```sh
+   tar -xzf LiteCord-<version>-linux-x86_64.tar.gz
+   cd LiteCord-<version>-linux-x86_64
+   ./install.sh
+   ```
+
+An installed copy keeps itself up to date (turn that off in **Settings → About**).
+`./install.sh --uninstall` removes it. To check a download first:
 
 ```sh
-sudo apt install libwebkit2gtk-4.1-0   # Ubuntu / Debian
-sudo dnf install webkit2gtk4.1         # Fedora
-sudo pacman -S webkit2gtk-4.1          # Arch
+sha256sum -c LiteCord-<version>-linux-x86_64.tar.gz.sha256
 ```
 
-#### Step 2 — Install LiteCord
-
-Download **`LiteCord-<version>-linux-x86_64.tar.gz`** from
-[Releases](https://github.com/heyEnvy/LiteCord/releases/latest), unpack it and run
-`install.sh`. It installs LiteCord for your account only (no root) and adds it to your app menu:
-
-```sh
-tar -xzf LiteCord-<version>-linux-x86_64.tar.gz
-cd LiteCord-<version>-linux-x86_64
-./install.sh
-```
-
-- LiteCord installed this way keeps itself up to date (turn that off in **Settings → About**).
-- `./install.sh --uninstall` removes it again.
-- To check your download first:
-
-  ```sh
-  sha256sum -c LiteCord-<version>-linux-x86_64.tar.gz.sha256
-  ```
-
-#### Good to know
+<details>
+<summary>Good to know on Linux</summary>
 
 - **Your login** is kept in your desktop's keyring (GNOME Keyring or KDE Wallet). Some desktops,
-  such as Lubuntu's, don't run one: `install.sh` says so, and without one LiteCord asks you to
-  log in at every start. On Ubuntu/Debian this fixes it, after logging out and back in:
+  such as Lubuntu's, do not run one. `install.sh` says so, and without one LiteCord asks you to
+  log in at every start. On Ubuntu and Debian this fixes it, after you log out and back in:
 
   ```sh
   sudo apt install gnome-keyring libpam-gnome-keyring
@@ -134,7 +165,7 @@ cd LiteCord-<version>-linux-x86_64
   sudo pacman -S gst-plugins-good              # Arch
   ```
 
-  One app uses a webcam at a time: if it doesn't open, close the other one.
+  One app uses a webcam at a time: if it does not open, close the other one.
 - **Go Live** asks your desktop which screen or window to share (its screen-sharing portal, with
   PipeWire) and needs GStreamer's PipeWire plugin:
 
@@ -145,369 +176,145 @@ cd LiteCord-<version>-linux-x86_64
   ```
 
   It encodes on NVIDIA (NVENC) and Intel or AMD (VA-API) graphics when GStreamer's plugins for
-  them are installed (`gstreamer1.0-plugins-bad` on Ubuntu/Debian), and on the processor
+  them are installed (`gstreamer1.0-plugins-bad` on Ubuntu and Debian), and on the processor
   otherwise. On an X11 desktop it can also share a whole screen directly, with GStreamer's Good
   plugins. The stream's sound comes from your other applications through PulseAudio's client
   library (`libpulse0`, `pulseaudio-libs` or `libpulse`, which desktops install anyway, also with
-  PipeWire); LiteCord starts without it, and a share then has no sound. Options → Stream Audio
-  in the Go Live window limits the sound to the applications you choose, also while you're live.
-- **The tray icon:** LiteCord has a notification-area icon, and closing the window leaves it
-  running there, as Discord does (turn that off in System → General → Minimize LiteCord to
-  System Tray). KDE, XFCE and Cinnamon show the icon out of the box; on GNOME, install the
-  AppIndicator extension first.
+  PipeWire). LiteCord starts without it, and a share then has no sound. **Options → Stream
+  Audio** in the Go Live window limits the sound to the applications you choose, also while
+  you are live.
+- **The tray icon:** closing the window leaves LiteCord running in the notification area, as
+  Discord does (turn that off in **System → General → Minimize LiteCord to System Tray**). KDE,
+  XFCE and Cinnamon show the icon out of the box. On GNOME, install the AppIndicator extension
+  first.
 - Linux support is still new, so please [report problems](https://github.com/heyEnvy/LiteCord/issues).
 
-### 🍎 macOS (experimental)
+</details>
 
-One app for Apple Silicon and Intel Macs, macOS 11 or newer.
+### macOS (experimental)
 
-#### Step 1 — Install LiteCord
+One app for Apple Silicon and Intel Macs, macOS 11 or newer. Release 1.1.1 has no macOS build.
+The latest one is [1.0.0](https://github.com/heyEnvy/LiteCord/releases/tag/v1.0.0); a newer
+`.dmg` will come with the next release.
 
-Download **`LiteCord-<version>-macos-universal.dmg`** from
-[Releases](https://github.com/heyEnvy/LiteCord/releases/latest), open it and drag LiteCord
-into Applications.
+1. Download `LiteCord-<version>-macos-universal.dmg`, open it and drag LiteCord into
+   Applications.
+2. LiteCord is not notarized by Apple, so macOS blocks the first start. Try to open it once, then
+   choose **System Settings → Privacy & Security → Open Anyway**. Or in Terminal:
 
-- LiteCord in Applications keeps itself up to date (turn that off in **Settings → About**). One
-  started straight from the disk image doesn't.
-- To check your download first:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/LiteCord.app
+   ```
 
-  ```sh
-  shasum -a 256 -c LiteCord-<version>-macos-universal.dmg.sha256
-  ```
-
-#### Step 2 — Allow the first start
-
-LiteCord isn't notarized by Apple, so macOS blocks the first start: try to open it once, then
-choose **System Settings → Privacy & Security → Open Anyway**. Or in Terminal:
+A copy in Applications keeps itself up to date (turn that off in **Settings → About**). One
+started straight from the disk image does not. To check a download first:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/LiteCord.app
+shasum -a 256 -c LiteCord-<version>-macos-universal.dmg.sha256
 ```
 
-#### Good to know
+<details>
+<summary>Good to know on macOS</summary>
 
-- After an update macOS may ask whether LiteCord can use its saved login in your Keychain:
+- After an update macOS may ask whether LiteCord can use its saved login in your Keychain: choose
   **Always Allow**. It asks for the microphone in your first call.
 - **What works:** chat, voice calls, Rich Presence and the unread badge on the Dock icon. Go Live
-  screen sharing, video attachments, desktop notifications and spell checking aren't on macOS
-  yet. The camera is experimental on macOS: turn it on in **Settings → Experimental → Cameras on
-  macOS** (macOS asks for camera access the first time).
+  screen sharing, video attachments, desktop notifications and spell checking are not on macOS
+  yet. The camera is experimental: turn it on in **Settings → Experimental → Cameras on macOS**,
+  and macOS asks for camera access the first time.
 - macOS support is still new, so please [report problems](https://github.com/heyEnvy/LiteCord/issues).
 
-<a id="highlights"></a>
-## ⚡ Highlights
-
-- 🪶 **Light:** one native process, idling around 50 MB of RAM in the background and well under 1% CPU.
-- 🚀 **Fast:** your servers are on screen about a third of a second after you start it.
-- 🎨 **Looks like Discord:** Discord's layout, icons, font, colours, Nitro gradient themes and menus, rebuilt natively.
-- 🎙️ **Voice, video and Go Live:** calls with noise suppression and echo cancellation, camera, screen sharing up to 60 fps, soundboard.
-- 🧩 **LiteMods:** a built-in mod system with ports of popular Vencord plugins, plus Vencord/BetterDiscord themes.
-- 🪟 **Your layout:** move the server list (even to a row across the top or bottom with a Dock-style magnify), channel list, member list and user panel to either side, in the layout editor.
-- 🔒 **Private:** no telemetry, no tracking calls, your token stays in your system's credential store.
-- 🖥️ **Windows, Linux and macOS:** a Windows installer (or Scoop), and experimental Linux and macOS builds.
-
-<a id="showcase"></a>
-## ✨ Showcase
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/themes.png" alt="The same chat in the Classic look and the see-through macOS look"><br><sub><b>Two looks:</b> Classic, or the see-through Transparent look, plus every Nitro colour theme</sub></td>
-    <td width="50%"><img src="docs/screenshots/process-viewer.png" alt="The Process Viewer"><br><sub><b>Process Viewer:</b> see exactly what LiteCord uses</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/emoji-picker.png" alt="The emoji picker"><br><sub><b>Emoji, GIF and sticker pickers</b> with search and favourites</sub></td>
-    <td>
-      <img src="docs/screenshots/profile.png" width="48%" alt="A profile card">
-      <img src="docs/screenshots/message-menu.png" width="40%" alt="The message menu"><br>
-      <sub><b>Profile cards and message menus</b> laid out like Discord's</sub>
-    </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/layout-row.png" alt="The server list as a row across the top of the see-through Transparent look"><br><sub><b>Server list as a row:</b> across the top or bottom, with the Dock-style magnify</sub></td>
-    <td width="50%"><img src="docs/screenshots/layout-custom.png" alt="A custom layout with the member list on the left and the server list, channel list and user panel on the right"><br><sub><b>Your layout:</b> move the lists and the user panel to either side from the Layout button</sub></td>
-  </tr>
-</table>
-
-<sub>Screenshots are from demo mode (`--demo`), which runs with simulated servers and no account.</sub>
-
-<a id="benchmarks"></a>
-## 📊 Benchmarks
-
-Measured with RustCord 0.4.36, the app LiteCord is built on (release build) on Windows 11, logged in to a real account:
-
-| | LiteCord |
-| --- | --- |
-| Processes | **1** (plus WebView2 only while you log in) |
-| RAM, idle in the background | **~50 MB** working set, ~250 MB private |
-| CPU, idle | **0.2–1 %** of one core |
-| Account on screen after start | **~0.35 s** |
-| Installer download | **~60 MB** (the programs are stored uncompressed, so antivirus programs see what they are) |
-
-The official app and Electron-based clients run a full Chromium browser with several processes.
-Compare them yourself in Task Manager, or open LiteCord's **Settings → Performance → Process Viewer**, which
-shows what LiteCord uses, live.
-
-<a id="quick-start"></a>
-## 🛠️ Quick Start (build from source)
-
-LiteCord builds on Windows with Rust 1.98 or newer and the MSVC toolchain (Rust's default there).
-
-### Step 1 — Install the tools
-
-Once, in PowerShell:
-
-```powershell
-winget install -e --id Rustlang.Rustup
-winget install -e --id Git.Git
-winget install -e --id Kitware.CMake
-winget install -e --id LLVM.LLVM
-winget install -e --id NASM.NASM
-winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-```
-
-- [Rust](https://rustup.rs). Already have it? Run `rustup update`.
-- [Git](https://git-scm.com), to get the code.
-- [CMake](https://cmake.org), which builds Opus, the voice codec, and BoringSSL. The copy that
-  comes with the Build Tools isn't enough: the build only finds the one in a full Visual Studio.
-- [LLVM](https://llvm.org) and [NASM](https://nasm.us), for BoringSSL: the TLS library that
-  LiteCord's connection to Discord is made with, so that it looks like the browser it names. LLVM
-  gives its Rust bindings (libclang), NASM its assembly.
-- The [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-  with the "Desktop development with C++" workload: Rust links with them, and they compile Opus
-  and OpenH264. Visual Studio with that workload works too.
-
-NASM's installer doesn't add it to PATH, so add it (it installs for your user, in
-`%LOCALAPPDATA%\bin\NASM`; older versions in `%ProgramFiles%\NASM`):
-
-```powershell
-[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:LOCALAPPDATA\bin\NASM", "User")
-```
-
-Then open a new terminal, so it finds them. These should all answer:
-
-```powershell
-cargo --version
-cmake --version
-nasm -v
-```
-
-NASM also gives OpenH264, the software video codec for Go Live and cameras, its fast assembly.
-
-### Step 2 — Get the code and run it
-
-```powershell
-git clone https://github.com/heyEnvy/LiteCord.git
-cd LiteCord
-cargo run --release -- --demo   # demo with simulated servers, no account needed
-cargo run --release             # log in with your Discord account
-```
-
-The first build compiles about 490 crates: 7 minutes on a 6-core Intel i5-8400, and about 2 GB
-in `target`. Later ones only rebuild what changed. The program ends up in
-`target\release\litecord.exe`, which you can run directly from then on.
-
-### Step 3 — Build the installer (optional)
-
-`build-installer.cmd` builds everything in release mode and writes
-`dist\LiteCordSetup-<version>.exe` with its `.sha256`:
-
-```powershell
-.\build-installer.cmd
-```
-
-<details>
-<summary><b>Building on Linux</b></summary>
-
-Install Rust with [rustup](https://rustup.rs) (distributions' own Rust packages are often older
-than 1.98), Git and the development libraries:
-
-```sh
-# Ubuntu 22.04+ / Debian 12+
-sudo apt install build-essential pkg-config cmake nasm clang libclang-dev libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libasound2-dev libdbus-1-dev libxdo-dev libpulse-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-# Fedora
-sudo dnf install gcc gcc-c++ pkgconf-pkg-config cmake nasm clang-devel webkit2gtk4.1-devel gtk3-devel \
-  alsa-lib-devel dbus-devel libxdo-devel pulseaudio-libs-devel gstreamer1-devel gstreamer1-plugins-base-devel
-# Arch
-sudo pacman -S --needed base-devel cmake nasm clang webkit2gtk-4.1 gtk3 alsa-lib dbus xdotool libpulse \
-  gstreamer gst-plugins-base
-```
-
-Then build it, and pack it if you like:
-
-```sh
-cargo run --release -- --demo         # try it straight away
-cargo build --release                 # the program: target/release/litecord
-sh packaging/linux/package.sh         # dist/LiteCord-<version>-linux-x86_64.tar.gz
-```
-
-`.github/workflows/linux.yml` is the exact recipe GitHub uses for the releases, on Ubuntu 22.04.
-
 </details>
 
-<details>
-<summary><b>Building on macOS</b></summary>
+## Features
 
-Install Rust with [rustup](https://rustup.rs), Git, the Xcode Command Line Tools and CMake (on
-an Intel Mac optionally NASM too, for OpenH264's fast assembly):
+### Chat
 
-```sh
-xcode-select --install
-brew install cmake
-brew install nasm   # optional, Intel Macs only
-```
+- Live messages with resume and reconnect. History loads as you scroll up and keeps your place.
+- Sending, replies (with a ping toggle), editing (↑ edits your last message), deleting and typing
+  indicators.
+- Discord markdown: bold, italics, underline, strike, spoilers, quotes, lists, headings,
+  subtext, masked links, mentions, custom emoji, `<t:…>` timestamps and code blocks highlighted in
+  Discord's colours (Rust, JS/TS, Python, the C family, Lua, shell, SQL, JSON/YAML/TOML, CSS,
+  diff and HTML).
+- Images, files, embeds, stickers, forwarded messages, polls (a click on an answer shows who voted
+  for it) and an audio player for attachments.
+- Emoji (Twemoji, jumbo emoji), reactions, and emoji, GIF and sticker pickers.
+- Uploads by button, drag and drop or paste, including screenshots and copied files.
+- Discord's message menu and hover toolbar, the red NEW line and the "new messages since…" bar.
+- Forum channels, threads and the Threads list.
 
-Then build it:
+### Servers, DMs and friends
 
-```sh
-cargo run --release -- --demo         # try it straight away
-cargo build --release                 # the program: target/release/litecord
-```
+- Servers with folders, categories and per-channel permission checks, so hidden channels stay
+  hidden.
+- DMs and group DMs, with unread state and mention badges synced with Discord.
+- A friends page (online, all, pending, blocked), the quick switcher, invites, muting and
+  notification levels.
+- LiteCord remembers where you were in every server and chat, also after a restart.
+- Desktop notifications and a tray icon.
+- On Windows it opens on the monitor, at the place and size it was closed at.
 
-`packaging/macos/package.sh` turns an Apple Silicon and an Intel build into
-`dist/LiteCord-<version>-macos-universal.dmg`; `.github/workflows/macos.yml` is the exact recipe
-GitHub uses for the releases, and starts the app on a Mac to check it.
+### Voice and video
 
-</details>
+- Voice channels and calls: mute, deafen, devices, volumes, ping stats and automatic rejoin.
+- Input profiles: Voice Isolation (noise suppression with DeepFilterNet3), Studio (no
+  processing) and Custom. Echo cancellation uses WebRTC's AEC3.
+- Per-person volume (0 to 200 %) and local mute, plus server mute, deafen and disconnect when
+  you have the permission.
+- Calls pick a nearby voice server, as Discord does, and are end-to-end encrypted (Discord's DAVE
+  protocol).
+- The private call you are in shows the other person's avatar under the Direct Messages icon,
+  one click from its chat.
+- Camera video in calls.
+- Go Live: share a screen or window at 720p, 1080p or source quality and 15 to 60 fps, with audio
+  (Windows 10 version 2004 or newer, or Linux with PulseAudio or PipeWire). Watch other people's
+  streams, up to four at once, each in its own tile, or one on the stage with the call below it.
+- The soundboard: every server's sounds and Discord's, and you hear the ones others play.
 
-<details>
-<summary><b>Good to know</b></summary>
+### Profiles and presence
 
-- `cargo test --workspace` runs about 500 unit tests.
-- `cargo run` and `cargo build` at the root are about LiteCord itself; the Windows installer is
-  built only by `build-installer.cmd` (or `-p litecord-setup`).
-- A build from source has no LiteCord badge registry unless you give it one: set
-  `LITECORD_REGISTRY_URL` to its address before building (`server/README.md` explains how to run
-  your own). Everything else works the same.
-- Debug builds (`cargo run` without `--release`) work but are slower, and they enable the
-  developer switches (`LITECORD_DEV_*`, `LITECORD_DUMP_*`); release builds compile those out
-  unless you pass `--features dev-hooks`.
+- Profile cards and full profiles: banners, badges, pronouns, bios, roles, mutual friends and
+  servers, and connections.
+- Names in role colours, role icons, server tags, avatar decorations and nameplates.
+- Statuses, custom statuses and activities, which you set from the account menu.
+- Rich Presence: games that support Discord's RPC show up as your activity.
+- Spotify: see what friends are playing, a controller for your own player and Listen Along.
+- Save an avatar or banner at full size, and show profile colour codes (a click copies one).
 
-</details>
+### Look and layout
 
-<a id="build-problems"></a>
-<details>
-<summary><b>If the build fails</b></summary>
+- Discord's Dark, Ash and Onyx themes, your account's Nitro client theme and every Nitro gradient
+  preset, in Discord's font (gg sans) with a resizable sidebar.
+- The **Transparent** look: a see-through window that stays see-through while unfocused, with
+  automatic text contrast and text colours of your own. On Windows you can choose Strong, Mica or
+  Off for the blur.
+- The **layout editor** (the Layout button in the title bar): drag the server list, channel list,
+  member list or user panel to a side, or click one to send it across. The server list can also
+  run as a row along the top or bottom. Resize the lists, hide a panel with its handle, and Reset
+  puts Discord's layout back.
+- A Dock-style magnify for the server list, in a column or a row.
+- Square avatars, if you prefer them.
+- Vencord and BetterDiscord themes through [LiteMods](#litemods).
 
-- **"is `cmake` not installed?"**: CMake is missing, or the terminal was open before it was
-  installed. Install it (step 1) and open a new terminal.
-- **"linker `link.exe` not found"**: the Build Tools are missing the "Desktop development with
-  C++" workload. Add it in the Visual Studio Installer (**Modify**).
-- **A package "requires rustc 1.98"** (or newer): your Rust is older. Run `rustup update`.
-- **btls-sys: "Unable to find libclang"** or **"No CMAKE_ASM_NASM_COMPILER could be found"**:
-  LLVM or NASM is missing (step 1), or the terminal was open before they were installed. On
-  Windows, NASM must be on PATH (step 1's last line); `LIBCLANG_PATH` can point at LLVM's `bin`
-  folder if it lives somewhere else.
-- **Windows, with a `-gnu` toolchain** (`rustup show` lists `x86_64-pc-windows-gnu`): LiteCord is
-  built with MSVC. `rustup default stable-msvc` switches to it.
-- **Linux, "The system library `…` required by crate `…` was not found"**: one of the development
-  libraries above is missing; the message names it (`webkit2gtk-4.1`, `gtk+-3.0`, `alsa`…).
-- **NASM installed after a first build**: OpenH264 isn't rebuilt by itself. Run
-  `cargo clean --release -p openh264-sys2` once.
-- **Out of disk space**: the build fills `target` (about 2 GB for a release build; debug builds and tests add their own). `cargo clean`
-  empties it.
+Not here yet: Activities, and bookmarks, reminders and apps (Discord has no public API for them).
 
-Still stuck? [Report it](https://github.com/heyEnvy/LiteCord/issues/new?template=bug_report.yml)
-(area "Building from source") with the end of the build's output.
-
-</details>
-
-<a id="features"></a>
-## 📋 Features
-
-<details open>
-<summary><b>💬 Chat</b></summary>
-
-- Live messages with resume and reconnect; history loads as you scroll up and keeps your place
-- Sending, replies (with a ping toggle), editing (↑ edits your last message), deleting, typing indicators
-- Discord markdown: bold, italics, underline, strike, spoilers, quotes, lists, headings, subtext,
-  masked links, mentions, custom emoji, `<t:…>` timestamps, and code blocks highlighted in
-  Discord's colours (Rust, JS/TS, Python, the C family, Lua, shell, SQL, JSON/YAML/TOML, CSS, diff, HTML)
-- Images, files, embeds, stickers, forwarded messages, polls, and an audio player for attachments
-- Emoji (Twemoji, jumbo emoji), reactions, and emoji, GIF and sticker pickers
-- Uploads by button, drag and drop or paste (screenshots, copied pictures and files)
-- Discord's message menu and hover toolbar, the red NEW line and the "new messages since…" bar
-- Forum channels, threads and the Threads list
-
-</details>
-
-<details>
-<summary><b>🏠 Servers, DMs and friends</b></summary>
-
-- Servers with folders, categories and per-channel permission checks, so hidden channels stay hidden
-- DMs and group DMs, unread state and mention badges synced with Discord
-- Friends page (online, all, pending, blocked), quick switcher, invites, muting and notification levels
-- Remembers where you were in every server and chat, also after a restart
-- Desktop notifications, and a tray icon: closing the window leaves LiteCord running there, as in
-  Discord (System → General → Minimize LiteCord to System Tray)
-- Opens on the monitor, at the place and size it was closed at (Windows)
-
-</details>
-
-<details>
-<summary><b>🎙️ Voice and video</b></summary>
-
-- Voice channels and calls: mute, deafen, devices, volumes, Voice Isolation (DeepFilterNet3 noise suppression),
-  echo cancellation (WebRTC's AEC3), ping stats and automatic rejoin
-- Per-person volume (0–200 %) and local mute, plus server mute, deafen and disconnect with permissions
-- Camera video in calls
-- A private call's avatar shows under the Direct Messages icon, one click from its chat
-- Joins pick a nearby voice server, as Discord does
-- Go Live: share a screen or window at 720p, 1080p or source quality, 15–60 fps, with audio
-  (Windows 10 version 2004 or newer, or Linux with PulseAudio or PipeWire); watch other people's
-  streams, up to four at once, each playing in its tile, or one on the stage with the call below it
-- Soundboard: every server's sounds and Discord's, and you hear the ones others play
-- End-to-end encrypted calls (Discord's DAVE protocol)
-
-</details>
-
-<details>
-<summary><b>👤 Profiles and presence</b></summary>
-
-- Profile cards and full profiles: banners, badges, pronouns, bios, roles, mutual friends and servers, connections
-- Names in role colours, role icons, server tags, avatar decorations, nameplates
-- Statuses, custom statuses and activities; set your own from the account menu
-- Rich Presence: games that support Discord's RPC show up as your activity
-- Spotify: see what friends are playing, a Spotify controller and Listen Along
-- Save an avatar or banner at full size, and show profile colour codes (click one to copy it)
-
-</details>
-
-<details>
-<summary><b>🎨 Look and feel</b></summary>
-
-- Discord's Dark, Ash and Onyx themes, your account's Nitro client theme and every Nitro gradient preset
-- Discord's font (gg sans), icons and layout sizes, including a resizable sidebar
-- Vencord and BetterDiscord themes through [LiteMods](#litemods), with theme background pictures
-- Layout editor (the pen button in the title bar): drag the server list, channel list, member list and
-  user panel to a side or click one to send it across; the server list can also be a row along the top
-  or bottom. Resize the lists, hide panels with their handles, and Reset restores Discord's layout
-- Transparent theme: a see-through window with Strong, Mica or Off blur, that stays see-through
-  while unfocused, with automatic text contrast and your own text colours
-- Square avatars, and a Dock-style magnify for the server list
-
-</details>
-
-Not yet: Activities, and bookmarks, reminders and apps (no public API for them).
-
-<a id="litemods"></a>
-## 🧩 LiteMods
+## LiteMods
 
 LiteMods is LiteCord's own client-mod system, inspired by Vencord. Vencord plugins patch Discord's
-web code, which LiteCord doesn't have, so they can't run as they are. LiteMods gives plugins
-native hooks at the same points instead, and popular plugins are ported to them by hand.
+web code, which LiteCord does not have, so they cannot run as they are. LiteMods gives plugins
+native hooks at the same points instead, and popular plugins are ported to them by hand. Switch
+them on and configure them in **Settings → LiteMods Plugins**. A plugin that crashes is turned
+off instead of taking LiteCord down.
 
 | Plugin | Vencord equivalent | What it does |
 | --- | --- | --- |
 | MessageLogger | MessageLogger | Keeps deleted messages (red text or overlay) and shows edit history. Ignore lists for users, channels and servers. |
-| ClearURLs | ClearURLs | Strips tracking parameters (`utm_*`, `fbclid`, `si`, Amazon `/ref=`, …) from links before they're sent. Custom rules supported. |
+| ClearURLs | ClearURLs | Strips tracking parameters (`utm_*`, `fbclid`, `si`, Amazon `/ref=`, …) from links before they are sent. Custom rules supported. |
 | MessageSelect | (none) | Hold Ctrl + Shift to select several messages at once. |
-| SilentTyping | SilentTyping | Others don't see "is typing…" from you. |
-| NoReplyMention | NoReplyMention | Replies start with "@" off, so they don't ping the author unless you turn it on. Ignore list for channels. |
-| TextReplace | TextReplace | Your own `find => replace` rules, run on your messages before they're sent (and edits, if you like). |
+| SilentTyping | SilentTyping | Others do not see "is typing…" from you. |
+| NoReplyMention | NoReplyMention | Replies start with "@" off, so they do not ping the author unless you turn it on. Ignore list for channels. |
+| TextReplace | TextReplace | Your own `find => replace` rules, run on your messages before they are sent (and edits, if you like). |
 | SendTimestamps | SendTimestamps | Write `HH:MM` in a message and it becomes a live Discord timestamp for today, or tomorrow if the time has passed. |
 | MemberCount | MemberCount | How many people a server has, and how many are online, in its server-list tooltip and at the top of the member list. |
 | PlatformIndicators | PlatformIndicators | Which devices people are on (desktop, mobile, web or console), beside their names in the member list, DMs and chat. |
@@ -515,32 +322,33 @@ native hooks at the same points instead, and popular plugins are ported to them 
 | Unindent | Unindent | Code blocks you send or edit lose the indentation every line shares. |
 | ReverseImageSearch | ReverseImageSearch | "Reverse Image Search" in a picture's message menu opens it in Google Lens, Yandex, TinEye, Bing, SauceNAO or IQDB. |
 | Translate | Translate | "Translate" in a message's menu opens its text in Google Translate, in your language. LiteCord itself sends nothing. |
-| SilentMessageToggle | SilentMessageToggle | While it's on, your messages go out silently, like `@silent`. |
+| SilentMessageToggle | SilentMessageToggle | While it is on, your messages go out silently, like `@silent`. |
 | ReadAllNotificationsButton | ReadAllNotificationsButton | "Read All" under Home marks every server as read. |
 | ShowMeYourName | ShowMeYourName | Usernames beside (or instead of) nicknames in chat. |
-| TypingIndicator | TypingIndicator | Dots after a channel's name while someone types in it; who, in the tooltip. |
+| TypingIndicator | TypingIndicator | Dots after a channel's name while someone types in it, and who in the tooltip. |
 | CallTimer | CallTimer | "Connected for 1:02:03" in the Voice Connected panel. |
-| Dock | (none) | The server list magnifies under the pointer like macOS's Dock, in any UI theme (the macOS UI theme has it on already). |
+| Dock | (none) | The server list magnifies under the pointer like macOS's Dock, in any UI theme. The Transparent theme has it on already. |
 | AlwaysTrust | AlwaysTrust | Links to other sites open without the "Leaving LiteCord" prompt. Off unless you switch it on. |
-| NoBlockedMessages | NoBlockedMessages | Messages from people you've blocked (and, if you like, ignored) aren't shown, and don't count as missed. |
+| NoBlockedMessages | NoBlockedMessages | Messages from people you have blocked (and, if you like, ignored) are not shown and do not count as missed. |
 | BetterNsfwTag | (none) | An NSFW badge after the name of age-restricted channels. |
 | GameActivityToggle | GameActivityToggle | A button beside Mute and Deafen that turns "Share my activity" on and off. |
 | BetterFolders | BetterFolders | An open folder's servers get a column of their own beside the server list, plus rules for when folders open and close. |
 | NoPendingCount | NoPendingCount | No count badges for incoming friend requests and message requests (each can be kept). |
 | BetterGifPicker | BetterGifPicker | The GIF picker opens on your favourite GIFs instead of the trending page. |
-| ShowHiddenChannels | ShowHiddenChannels | Channels you can't see stay in the channel list with a lock; opening one shows a lock screen. Only what Discord already sent is used, nothing is fetched. |
-| FakeNitro | FakeNitro | Server emoji and stickers you can't use go out as links to their pictures (animated stickers as a GIF made on your PC; Lottie ones can't be faked), and such links are drawn as the real thing. Every Go Live resolution and frame rate can be picked; Discord still sets the bitrate. Others see links. |
+| ShowHiddenChannels | ShowHiddenChannels | Channels you cannot see stay in the channel list with a lock, and opening one shows a lock screen. It uses only what Discord already sent and fetches nothing. |
+| SpotifyController | (none) | A small player above your username that controls Spotify: play and pause, next and previous, shuffle, repeat, the seek bar and your playlists. Needs Spotify connected to your Discord account and Spotify Premium. |
+| FakeNitro | FakeNitro | Server emoji and stickers you cannot use go out as links to their pictures (animated stickers as a GIF made on your PC; Lottie ones cannot be faked), and such links are drawn as the real thing. Every Go Live resolution and frame rate can be picked, though Discord still sets the bitrate. Others see links. |
 
-Plugins are switched on and configured in **⚙ → LiteMods Plugins**. A plugin that crashes is
-turned off instead of taking LiteCord down.
-
-**Themes:** ⚙ → **Themes** takes a Vencord/BetterDiscord theme URL or a local `.css` file, plus
-QuickCSS. LiteMods resolves the theme's CSS variables and maps its colours onto LiteCord. The font
-a theme names (`font-family` on `*`, `body` or `:root`, or `--font-primary` / `--font-code`) is
-used when it's installed on the PC; layout rules and background images don't carry over.
+**Themes.** **Settings → Themes** takes a Vencord or BetterDiscord theme from a URL (a
+betterdiscord.app theme page, a GitHub file page or a `.css` link) or from a local `.css` file,
+plus your own QuickCSS. LiteCord applies the theme's colours (its `--background-primary`,
+`--text-normal` and other variables, and its colours for Discord's main panels), its background
+picture, and the font it names if that font is installed on your PC. Layout and shape changes
+need Discord's web page, so they are not shown. AVIF pictures are not supported either; the
+Themes page says so and suggests a JPEG through QuickCSS.
 
 <details>
-<summary><b>Writing a plugin</b></summary>
+<summary>Writing a plugin</summary>
 
 Implement `rencord::Plugin` in `crates/rencord/src/plugins/` and register it in
 `plugins::builtin()`. Every hook has a no-op default:
@@ -573,68 +381,67 @@ impl Plugin for NoReplyMention {
 ```
 
 Hooks: `before_send`, `before_edit`, `message_create`, `message_update`, `message_delete`,
-`typing`, `message_actions` / `run_message_action` (context menu), `start` and `stop`. Settings
-are declared with `SettingDef::{bool, text, select}` and LiteCord draws their UI.
+`typing`, `message_actions` and `run_message_action` (the context menu), `start` and `stop`.
+Settings are declared with `SettingDef::{bool, text, select}` and LiteCord draws their UI.
 
 </details>
 
-<a id="privacy"></a>
-## 🔒 Privacy and security
+## Privacy and security
 
 - **Logging in** happens on Discord's own login page (password, 2FA, captcha, QR code, passkey),
-  shown in an embedded browser (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and
-  closed as soon as you're in. What the page asks of Discord's API, LiteCord sends for it on
-  its own connection, so the session token goes straight to LiteCord and never to the page.
-  LiteCord keeps it in Windows Credential Manager, your Linux desktop's keyring or the macOS
-  Keychain, and only ever sends it to discord.com.
-- **No telemetry:** LiteCord sends none and doesn't call Discord's tracking endpoints.
-- **Blending in:** it presents itself to Discord as Discord's own web client, and paces its
+  shown in an embedded browser (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) that
+  closes as soon as you are in. What the page asks of Discord's API, LiteCord sends for it on its
+  own connection, so the session token goes straight to LiteCord and never to the page. LiteCord
+  keeps it in Windows Credential Manager, your Linux desktop's keyring or the macOS Keychain, and
+  sends it only to discord.com.
+- **No telemetry.** LiteCord sends none and does not call Discord's tracking endpoints.
+- **Blending in.** LiteCord presents itself to Discord as Discord's own web client and paces its
   requests like it, because clients that stand out risk being flagged by Discord's anti-spam.
   That includes your PC's language and time zone, which Discord's login page sends anyway: a
   login that changes them a second after sign-in is one Discord ends.
-- **Local data:** so your account opens instantly, a snapshot of it (servers, channels, DMs,
-  friends, read states; never the token) and the newest messages of recently opened channels
-  are kept in `%LOCALAPPDATA%\LiteCord`, encrypted for your Windows account, and deleted when
-  you log out. On Linux they're in `~/.cache/litecord`, on macOS in
-  `~/Library/Caches/dev.LiteCord.LiteCord`, in a folder only your user can open, but not
-  encrypted there yet.
+- **Local data.** So that your account opens instantly, LiteCord keeps a snapshot of it (servers,
+  channels, DMs, friends and read states, never the token) and the newest messages of recently
+  opened channels. On Windows they are in `%LOCALAPPDATA%\LiteCord`, encrypted for your Windows
+  account. On Linux they are in `~/.cache/litecord` and on macOS in
+  `~/Library/Caches/dev.LiteCord.LiteCord`, in a folder only your user can open but not yet
+  encrypted. Logging out deletes them.
 
 <details>
-<summary><b>Everything LiteCord connects to</b></summary>
+<summary>Everything LiteCord connects to</summary>
 
 - discord.com and Discord's CDN
 - jsDelivr, for the Twemoji images (it sees your IP address and which emoji are drawn)
 - the hosts of images, link previews and media players in messages (YouTube, Spotify, Twitch,
   Tenor and so on), as Discord's own client does, and hCaptcha when Discord asks for a captcha
 - any theme URL you enter
-- Spotify's Web API, for the Spotify controller and Listen Along, with the Spotify token
-  Discord keeps for your connected account
+- Spotify's Web API, for the Spotify controller and Listen Along, with the Spotify token Discord
+  keeps for your connected account
 - the LiteCord registry, **only if you turn on** Settings → Data & Privacy → **Show that I use
-  LiteCord** (off by default). LiteCord then says hello every few minutes with a SHA-256 of
-  your user ID, which is what the LiteCord badge is made from, and asks about the profiles you
-  open in the same form. The registry stores no IDs, but anyone who already knows an ID can ask
-  whether that person uses LiteCord and when they were last seen.
-- GitHub (api.github.com and its release downloads), for automatic updates: an installed
-  LiteCord (from the Windows installer, Linux's `install.sh`, or in Applications on a Mac) asks
-  for the latest release a minute after it starts and every 6 hours, unless you turn them off in
-  Settings → About. It sends nothing about you or your account.
+  LiteCord** (off by default). LiteCord then says hello every few minutes with a SHA-256 of your
+  user ID, which is what the LiteCord badge is made from, and asks about the profiles you open in
+  the same form. The registry stores no IDs, but anyone who already knows an ID can ask whether
+  that person uses LiteCord and when they were last seen.
+- GitHub (api.github.com and its release downloads), for automatic updates. An installed LiteCord
+  asks for the latest release a minute after it starts and every 6 hours, unless you turn that
+  off in Settings → About. It sends nothing about you or your account. A new installer is
+  checked against the published SHA-256 and a signature made with LiteCord's update key before
+  it is installed.
 
 </details>
 
 <details>
-<summary><b>💾 What the installer does</b></summary>
+<summary>What the Windows installer does</summary>
 
 It installs for your Windows account only, without administrator rights, into
-`%LOCALAPPDATA%\Programs\LiteCord`, with a Start menu shortcut, an optional desktop shortcut and
-an entry in **Settings → Apps → Installed apps**. A newer installer updates LiteCord in place
-and keeps your settings and login; it warns before replacing a newer version with an older one.
+`%LOCALAPPDATA%\Programs\LiteCord`, with a Start menu shortcut, an optional desktop shortcut and an
+entry in **Settings → Apps → Installed apps**. A newer installer updates LiteCord in place and
+keeps your settings and login. It warns before replacing a newer version with an older one.
 
 Its first page shows where it installs (**Change** picks another folder, with the space it needs
 and what is free) and has switches for the desktop shortcut and **Automatic updates** (on by
-default; also under **Settings → About**). An installed LiteCord then looks for a new release on GitHub a minute
-after it starts and every 6 hours, downloads its installer, checks it against the published
-SHA-256 and installs it silently for the next start; a green **Update Ready!** button in the title
-bar restarts into it.
+default, and also under **Settings → About**). An installed LiteCord then downloads each new
+release's installer, checks it and installs it silently for the next start. A green **Update
+Ready!** button in the title bar restarts into it.
 
 Uninstalling removes the program, its shortcuts and its Installed apps entry. Your settings and
 login stay unless you tick **Also delete my settings, cache and saved login**.
@@ -648,82 +455,243 @@ litecord-uninstall.exe /S [--delete-data]
 
 </details>
 
-<a id="architecture"></a>
-## 🏗️ Architecture
+## Build from source
 
-| Folder | What's in it |
+LiteCord builds on Windows with Rust 1.98 or newer and the MSVC toolchain (Rust's default there).
+
+### 1. Install the tools
+
+Once, in PowerShell:
+
+```powershell
+winget install -e --id Rustlang.Rustup
+winget install -e --id Git.Git
+winget install -e --id Kitware.CMake
+winget install -e --id LLVM.LLVM
+winget install -e --id NASM.NASM
+winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+- [Rust](https://rustup.rs). Already have it? Run `rustup update`.
+- [Git](https://git-scm.com), to get the code.
+- [CMake](https://cmake.org), which builds Opus (the voice codec) and BoringSSL. The copy that
+  comes with the Build Tools is not enough: the build only finds the one in a full Visual Studio.
+- [LLVM](https://llvm.org) and [NASM](https://nasm.us), for BoringSSL, the TLS library that
+  LiteCord's connection to Discord is made with, so that it looks like the browser it names. LLVM
+  gives its Rust bindings (libclang) and NASM its assembly.
+- The [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+  with the "Desktop development with C++" workload: Rust links with them, and they compile Opus
+  and OpenH264. Visual Studio with that workload works too.
+
+NASM's installer does not add it to PATH. It installs for your user, in `%LOCALAPPDATA%\bin\NASM`
+(older versions in `%ProgramFiles%\NASM`), so add it:
+
+```powershell
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:LOCALAPPDATA\bin\NASM", "User")
+```
+
+Then open a new terminal so it finds the tools. These should all answer:
+
+```powershell
+cargo --version
+cmake --version
+nasm -v
+```
+
+NASM also gives OpenH264, the software video codec for Go Live and cameras, its fast assembly.
+
+### 2. Get the code and run it
+
+```powershell
+git clone https://github.com/heyEnvy/LiteCord.git
+cd LiteCord
+cargo run --release -- --demo   # demo with simulated servers, no account needed
+cargo run --release             # log in with your Discord account
+```
+
+The first build compiles several hundred crates and takes a while (about ten minutes on a recent
+desktop processor). Later builds only rebuild what changed. The program ends up in
+`target\release\litecord.exe`, which you can run directly from then on.
+
+### 3. Build the installer (optional)
+
+`build-installer.cmd` builds everything in release mode and writes
+`dist\LiteCordSetup-<version>.exe` with its `.sha256`:
+
+```powershell
+.\build-installer.cmd
+```
+
+<details>
+<summary>Building on Linux</summary>
+
+Install Rust with [rustup](https://rustup.rs) (distributions' own Rust packages are often older
+than 1.98), Git and the development libraries:
+
+```sh
+# Ubuntu 22.04+ / Debian 12+
+sudo apt install build-essential pkg-config cmake nasm clang libclang-dev libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libasound2-dev libdbus-1-dev libxdo-dev libpulse-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+# Fedora
+sudo dnf install gcc gcc-c++ pkgconf-pkg-config cmake nasm clang-devel webkit2gtk4.1-devel gtk3-devel \
+  alsa-lib-devel dbus-devel libxdo-devel pulseaudio-libs-devel gstreamer1-devel gstreamer1-plugins-base-devel
+# Arch
+sudo pacman -S --needed base-devel cmake nasm clang webkit2gtk-4.1 gtk3 alsa-lib dbus xdotool libpulse \
+  gstreamer gst-plugins-base
+```
+
+Then build it, and pack it if you like:
+
+```sh
+cargo run --release -- --demo         # try it straight away
+cargo build --release                 # the program: target/release/litecord
+sh packaging/linux/package.sh         # dist/LiteCord-<version>-linux-x86_64.tar.gz
+```
+
+`.github/workflows/linux.yml` is the exact recipe GitHub uses for the releases, on Ubuntu 22.04.
+
+</details>
+
+<details>
+<summary>Building on macOS</summary>
+
+Install Rust with [rustup](https://rustup.rs), Git, the Xcode Command Line Tools and CMake (on an
+Intel Mac optionally NASM too, for OpenH264's fast assembly):
+
+```sh
+xcode-select --install
+brew install cmake
+brew install nasm   # optional, Intel Macs only
+```
+
+Then build it:
+
+```sh
+cargo run --release -- --demo         # try it straight away
+cargo build --release                 # the program: target/release/litecord
+```
+
+`packaging/macos/package.sh` turns an Apple Silicon and an Intel build into
+`dist/LiteCord-<version>-macos-universal.dmg`. `.github/workflows/macos.yml` is the exact recipe
+GitHub uses for the releases, and it starts the app on a Mac to check it.
+
+</details>
+
+<details>
+<summary>Good to know</summary>
+
+- `cargo test --workspace` runs several hundred tests.
+- `cargo run` and `cargo build` at the root are about LiteCord itself. The Windows installer is
+  built only by `build-installer.cmd` (or `-p litecord-setup`).
+- A build from source has no LiteCord badge registry unless you give it one: set
+  `LITECORD_REGISTRY_URL` to its address before building (`server/README.md` explains how to run
+  your own). Everything else works the same.
+- Debug builds (`cargo run` without `--release`) work but are slower, and they enable the
+  developer switches (`LITECORD_DEV_*`, `LITECORD_DUMP_*`). Release builds compile those out
+  unless you pass `--features dev-hooks`.
+
+</details>
+
+<a id="build-problems"></a>
+<details>
+<summary>If the build fails</summary>
+
+- **"is `cmake` not installed?"**: CMake is missing, or the terminal was open before it was
+  installed. Install it (step 1) and open a new terminal.
+- **"linker `link.exe` not found"**: the Build Tools are missing the "Desktop development with
+  C++" workload. Add it in the Visual Studio Installer (**Modify**).
+- **A package "requires rustc 1.98"** (or newer): your Rust is older. Run `rustup update`.
+- **btls-sys: "Unable to find libclang"** or **"No CMAKE_ASM_NASM_COMPILER could be found"**:
+  LLVM or NASM is missing (step 1), or the terminal was open before they were installed. On
+  Windows, NASM must be on PATH (step 1's last command). `LIBCLANG_PATH` can point at LLVM's `bin`
+  folder if it lives somewhere else.
+- **Windows, with a `-gnu` toolchain** (`rustup show` lists `x86_64-pc-windows-gnu`): LiteCord is
+  built with MSVC. `rustup default stable-msvc` switches to it.
+- **Linux, "The system library `…` required by crate `…` was not found"**: one of the development
+  libraries above is missing. The message names it (`webkit2gtk-4.1`, `gtk+-3.0`, `alsa`…).
+- **NASM installed after a first build**: OpenH264 is not rebuilt by itself. Run
+  `cargo clean --release -p openh264-sys2` once.
+- **Out of disk space**: a release build fills `target` with several gigabytes, and debug builds
+  and tests add their own. `cargo clean` empties it.
+
+Still stuck? [Report it](https://github.com/heyEnvy/LiteCord/issues/new?template=bug_report.yml)
+(area "Building from source") with the end of the build's output.
+
+</details>
+
+## Project layout
+
+| Folder | What is in it |
 | --- | --- |
 | `apps/litecord` | The desktop app: UI (egui), account store, background network thread, demo mode |
 | `apps/setup` | The Windows installer and uninstaller |
 | `packaging/linux` | The Linux package: desktop entry, install script, packing script |
 | `packaging/macos` | The macOS app bundle and .dmg, and the smoke test GitHub runs on it |
-| `packaging/winget`, `bucket` | The winget manifests and the Scoop bucket, which `package-managers.yml` brings up to date for every release |
+| `packaging/winget`, `bucket` | The winget manifests and the Scoop bucket. Only Scoop is published so far. |
 | `crates/discord` | Discord's data models, REST client with rate-limit pacing, gateway |
 | `crates/voice` | Voice calls, camera and Go Live, with end-to-end encryption |
 | `crates/rencord` | Plugin API, built-in plugins and the theme translator |
-| `crates/vendor` | egui's window loop, renderer and text engine, patched so text looks as it does in Chrome and a frame that changes nothing isn't drawn |
+| `crates/vendor` | egui's window loop, renderer and text engine, patched so text looks as it does in Chrome and a frame that changes nothing is not drawn |
 | `server` | The optional registry behind the LiteCord badge (a Cloudflare Worker) |
 
-<a id="faq"></a>
-## ❓ FAQ
+## FAQ
 
 <details>
-<summary><b>Can I get banned for using LiteCord?</b></summary>
+<summary>Can I get banned for using LiteCord?</summary>
 
-Any third-party client is against Discord's Terms of Service, so it's possible. LiteCord does
-what it can to look like Discord's own web client: the same identity, the same request pacing
-and no automation. It can't make guarantees, though.
+Any third-party client is against Discord's Terms of Service, so it is possible. LiteCord does
+what it can to look like Discord's own web client: the same identity, the same request pacing and
+no automation. It cannot make guarantees, though.
 
 </details>
 
 <details>
-<summary><b>Is my token safe?</b></summary>
+<summary>Is my token safe?</summary>
 
 You log in on Discord's own page. LiteCord stores the token in Windows Credential Manager (on
-Linux, your desktop's keyring; on macOS, the Keychain), sends
-it only to discord.com, never writes it to its logs or cache, and has no server of its own that
-ever sees it.
+Linux, your desktop's keyring; on macOS, the Keychain), sends it only to discord.com, never writes
+it to its logs or cache, and has no server of its own that ever sees it.
 
 </details>
 
 <details>
-<summary><b>Does it run on macOS or Linux?</b></summary>
+<summary>Does it run on macOS or Linux?</summary>
 
-Both, as experimental builds (see [Downloads](#downloads)), macOS on Apple Silicon and Intel.
-Everything but, on macOS, Go Live screen sharing, video attachments, desktop notifications and
-spell checking for now. On macOS the camera can be tried as an experiment (Settings → Experimental
-→ Cameras on macOS).
+Both, as experimental builds (see [Download](#download)), and macOS on Apple Silicon and Intel.
+On macOS, Go Live screen sharing, video attachments, desktop notifications and spell checking are
+missing for now, and the camera is an experiment (Settings → Experimental → Cameras on macOS).
 
 </details>
 
 <details>
-<summary><b>There's a black bar at the top and clicks land below the pointer</b></summary>
+<summary>There is a black bar at the top and clicks land below the pointer</summary>
 
 Some older graphics drivers (often Intel HD Graphics on Windows) draw a window without Windows'
 frame in the wrong place. LiteCord checks for this when it starts and switches to Windows' own
-title bar by itself; you can also switch it in Settings → System → Use Windows' Title Bar.
+title bar by itself. You can also switch it in Settings → System → Use Windows' Title Bar.
 
 </details>
 
 <details>
-<summary><b>Can I use my Vencord plugins?</b></summary>
+<summary>Can I use my Vencord plugins?</summary>
 
-Not directly. Vencord plugins patch Discord's web code, which LiteCord doesn't have. Popular
-ones are ported to [LiteMods](#litemods) by hand, and Vencord/BetterDiscord themes work for colours.
+Not directly. Vencord plugins patch Discord's web code, which LiteCord does not have. Popular
+ones are ported to [LiteMods](#litemods) by hand, and Vencord and BetterDiscord themes work for
+colours, fonts and background pictures.
 
 </details>
 
 <details>
-<summary><b>Why does it look exactly like Discord?</b></summary>
+<summary>Why does it look exactly like Discord?</summary>
 
-That's the point: the same Discord you know, without the browser underneath. Sizes, colours,
+That is the point: the same Discord you know, without the browser underneath. Sizes, colours,
 icons and behaviour are taken from Discord's web client and rebuilt natively.
 
 </details>
 
-## 🤝 Contributing
+## Contributing
 
-Bug reports, ideas and pull requests are welcome: open an
+Bug reports, ideas and pull requests are welcome. Open an
 [issue](https://github.com/heyEnvy/LiteCord/issues) to start. Before a pull request, please run:
 
 ```sh
@@ -736,31 +704,23 @@ By contributing you agree that your contribution is released under the project's
 Found a security problem? Please [report it privately](https://github.com/heyEnvy/LiteCord/security/advisories/new)
 instead of opening an issue (see [SECURITY.md](SECURITY.md)).
 
-## ⭐ Star History
-
-<a href="https://star-history.com/#heyEnvy/LiteCord&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=heyEnvy/LiteCord&type=Date&theme=dark">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=heyEnvy/LiteCord&type=Date">
-    <img alt="Star history of LiteCord" src="https://api.star-history.com/svg?repos=heyEnvy/LiteCord&type=Date">
-  </picture>
-</a>
-
-## 📜 License
+## License
 
 LiteCord is released under the [PolyForm Noncommercial License 1.0.0](LICENSE):
 
-- ✅ Use it, change it and share it for free, for anything noncommercial.
-- ✅ Credit is required: every copy and every project built on LiteCord's code must keep this line
+- You may use it, change it and share it for free, for anything noncommercial.
+- Credit is required. Every copy and every project built on LiteCord's code must keep this line
   (LiteCord is built on RustCord, by VRonGitHub):
   `Required Notice: Copyright (c) 2026 VRonGitHub (https://github.com/VRonGitHub/RustCord)`
-- ❌ No commercial use: you may not sell LiteCord or a version of it, or use it to make money.
+- Commercial use is not allowed: you may not sell LiteCord or a version of it, or use it to make
+  money.
 
 The voice crate (`crates/voice`) is adapted from an MIT-licensed project and stays under
 MIT OR Apache-2.0 (see its [NOTICE](crates/voice/NOTICE.md)). Third-party code and assets keep
 their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Discord's name, logo,
-artwork and fonts belong to Discord Inc. and its licensors and aren't covered by LiteCord's licence.
+artwork and fonts belong to Discord Inc. and its licensors and are not covered by LiteCord's
+licence.
 
 <div align="center">
-<sub>Made with 🦀 and Rust. Not affiliated with Discord Inc.</sub>
+<sub>Made with Rust. Not affiliated with Discord Inc.</sub>
 </div>
