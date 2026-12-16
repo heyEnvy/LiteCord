@@ -1,5 +1,5 @@
 //! The installer's and uninstaller's window: one dark window drawn with
-//! Direct2D, with LiteCord's logo at the top and its orange on the buttons.
+//! Direct2D, with LiteCord's logo at the top, in black and white like it.
 //! Its page changes in place (options → progress → result) without the
 //! window closing in between. Keyboard: Tab / Shift+Tab move between
 //! controls, Enter and Space press them, Esc cancels.
@@ -14,8 +14,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Brush, ID2D1DeviceContext5, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, ID2D1SvgDocument,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_CAP_STYLE_ROUND, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1CreateFactory, ID2D1Brush, ID2D1DeviceContext5, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, ID2D1SvgDocument,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
     D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
     D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
 };
@@ -48,7 +48,7 @@ pub const CANCEL: i32 = 2;
 pub enum Icon {
     /// No badge: the logo at the top says enough.
     App,
-    /// Finished well: an orange tick.
+    /// Finished well: a tick.
     Done,
     Info,
     Warning,
@@ -81,11 +81,11 @@ pub struct Page {
     pub folder: Option<Folder>,
     pub toggles: Vec<Toggle>,
     pub progress: bool,
-    /// (id, label). The first is the main (orange) one, drawn rightmost and
+    /// (id, label). The first is the main (white) one, drawn rightmost and
     /// pressed by Enter, unless it is [`CANCEL`]. Ids are the caller's own,
     /// except [`CANCEL`].
     pub buttons: Vec<(i32, String)>,
-    /// The main button deletes something: red, not orange.
+    /// The main button deletes something: red, not white.
     pub danger: bool,
 }
 
@@ -260,11 +260,12 @@ const TEXT: u32 = 0xf2f3f5;
 const TEXT_SOFT: u32 = 0xb5bac1;
 const TEXT_MUTED: u32 = 0x949ba4;
 const TEXT_FAINT: u32 = 0x6d6f78;
-/// The logo's orange.
-const ORANGE: u32 = 0xf74c00;
-const ORANGE_LIGHT: u32 = 0xff7a33;
-const ORANGE_TOP: u32 = 0xff6a1f;
-const ORANGE_BOTTOM: u32 = 0xe54700;
+/// The logo's white: the main button, switches, steps and progress.
+const ACCENT: u32 = 0xffffff;
+const ACCENT_SOFT: u32 = 0xdbdee1;
+const ACCENT_BOTTOM: u32 = 0xe3e5e8;
+/// Text and marks drawn on the accent.
+const ON_ACCENT: u32 = 0x111214;
 const RED_TOP: u32 = 0xec4f54;
 const RED_BOTTOM: u32 = 0xc9343a;
 const YELLOW: u32 = 0xf0b232;
@@ -683,7 +684,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         WM_DPICHANGED => {
             let new_dpi = (wparam.0 & 0xffff) as f32;
             state.view.borrow_mut().dpi = new_dpi;
-            *state.res.background.borrow_mut() = None;
             if let Some(target) = state.res.target.borrow().as_ref() {
                 target.SetDpi(new_dpi, new_dpi);
             }
@@ -788,8 +788,6 @@ struct Resources {
     /// the graphics device is lost.
     target: RefCell<Option<ID2D1HwndRenderTarget>>,
     brush: RefCell<Option<ID2D1SolidColorBrush>>,
-    /// The background with its glows, drawn once (they cost the most to draw).
-    background: RefCell<Option<ID2D1Bitmap>>,
     /// The logo, sized to where it is drawn (that size, in DIPs).
     logo: RefCell<Option<(f32, ID2D1SvgDocument)>>,
 }
@@ -814,7 +812,6 @@ impl Resources {
                 round_stroke,
                 target: RefCell::new(None),
                 brush: RefCell::new(None),
-                background: RefCell::new(None),
                 logo: RefCell::new(None),
             })
         }
@@ -957,7 +954,6 @@ fn paint(state: &State, hwnd: HWND) -> bool {
             *res.brush.borrow_mut() = target.CreateSolidColorBrush(&color(0, 1.0), None).ok();
             *res.target.borrow_mut() = Some(target);
             *res.logo.borrow_mut() = None;
-            *res.background.borrow_mut() = None;
         }
         let target = res.target.borrow().clone();
         let brush = res.brush.borrow().clone();
@@ -977,7 +973,6 @@ fn paint(state: &State, hwnd: HWND) -> bool {
             *res.target.borrow_mut() = None;
             *res.brush.borrow_mut() = None;
             *res.logo.borrow_mut() = None;
-            *res.background.borrow_mut() = None;
             let _ = InvalidateRect(hwnd, None, false);
             return true;
         }
@@ -1099,31 +1094,10 @@ impl Painter<'_> {
         m.height
     }
 
-    /// The window's background: dark, with the logo's glow top left and a
-    /// faint one bottom right. Drawn into a bitmap once, then copied.
+    /// The window's background: plain dark.
     fn background(&self) {
-        let mut cached = self.res.background.borrow_mut();
-        if cached.is_none() {
-            // SAFETY: plain Direct2D calls.
-            *cached = unsafe {
-                self.rt.CreateCompatibleRenderTarget(Some(&D2D_SIZE_F { width: WIDTH, height: HEIGHT }), None, None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE).ok().and_then(|rt| {
-                    rt.BeginDraw();
-                    rt.Clear(Some(&color(BACKGROUND, 1.0)));
-                    let painter = Painter { res: self.res, rt: rt.clone().into(), brush: self.brush.clone(), alpha: 1.0, center: false };
-                    painter.glow(pt(70.0, 40.0), 360.0, 260.0, ORANGE, 0.20);
-                    painter.glow(pt(WIDTH + 30.0, HEIGHT * 0.70), 280.0, 300.0, ORANGE, 0.05);
-                    rt.EndDraw(None, None).ok()?;
-                    rt.GetBitmap().ok()
-                })
-            };
-        }
-        // SAFETY: plain Direct2D calls.
-        unsafe {
-            match cached.as_ref() {
-                Some(bitmap) => self.rt.DrawBitmap(bitmap, Some(&Rect::new(0.0, 0.0, WIDTH, HEIGHT).d2d()), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None),
-                None => self.rt.Clear(Some(&color(BACKGROUND, 1.0))),
-            }
-        }
+        // SAFETY: plain Direct2D call.
+        unsafe { self.rt.Clear(Some(&color(BACKGROUND, 1.0))) };
     }
 
     /// The logo in the square `r`. (Direct2D draws SVG from Windows 10
@@ -1134,11 +1108,18 @@ impl Painter<'_> {
         };
         let mut cached = self.res.logo.borrow_mut();
         if cached.as_ref().is_none_or(|(size, _)| *size != r.w) {
-            // The file's own width and height would pin it at 1024 pixels:
-            // without them its viewBox scales to the size asked for.
-            let svg = LOGO_SVG.replacen(r#"width="1024""#, "", 1).replacen(r#"height="1024""#, "", 1);
-            // SAFETY: plain Direct2D calls on a stream over a copy of the text.
-            *cached = unsafe { SHCreateMemStream(Some(svg.as_bytes())).and_then(|stream| dc.CreateSvgDocument(&stream, D2D_SIZE_F { width: r.w, height: r.w }).ok()) }.map(|doc| (r.w, doc));
+            // SAFETY: plain Direct2D calls on a stream over the text.
+            *cached = unsafe {
+                SHCreateMemStream(Some(LOGO_SVG.as_bytes())).and_then(|stream| dc.CreateSvgDocument(&stream, D2D_SIZE_F { width: r.w, height: r.w }).ok()).inspect(|doc| {
+                    // The file's own width and height would pin it at that many
+                    // pixels: without them its viewBox scales to the size asked for.
+                    if let Ok(root) = doc.GetRoot() {
+                        let _ = root.RemoveAttribute(w!("width"));
+                        let _ = root.RemoveAttribute(w!("height"));
+                    }
+                })
+            }
+            .map(|doc| (r.w, doc));
         }
         if let Some((_, doc)) = cached.as_ref() {
             // SAFETY: plain Direct2D calls; the transform is put back after.
@@ -1238,8 +1219,8 @@ fn draw(p: &mut Painter, view: &mut View) -> bool {
         for (i, label) in steps.iter().enumerate() {
             let x = MARGIN + i as f32 * (seg + 10.0);
             let (bar, bar_a, text, weight) = match i.cmp(&step) {
-                std::cmp::Ordering::Less => (ORANGE, 0.55, TEXT_MUTED, MEDIUM),
-                std::cmp::Ordering::Equal => (ORANGE, 1.0, TEXT, SEMIBOLD),
+                std::cmp::Ordering::Less => (ACCENT, 0.55, TEXT_MUTED, MEDIUM),
+                std::cmp::Ordering::Equal => (ACCENT, 1.0, TEXT, SEMIBOLD),
                 std::cmp::Ordering::Greater => (LINE, 1.0, TEXT_FAINT, MEDIUM),
             };
             p.fill(Rect::new(x, y, seg, 4.0), 2.0, bar, bar_a);
@@ -1272,7 +1253,7 @@ fn draw(p: &mut Painter, view: &mut View) -> bool {
         let cx = if result { WIDTH / 2.0 } else { MARGIN + 28.0 };
         let (cy, r) = (y + 28.0, 28.0 * pop.max(0.0));
         let (fill, mark) = match page.icon {
-            Icon::Done => (ORANGE, 0xffffff),
+            Icon::Done => (ACCENT, ON_ACCENT),
             Icon::Error => (RED_BOTTOM, 0xffffff),
             Icon::Warning => (YELLOW, 0x1e1f22),
             _ => (0x3a3c43, 0xffffff),
@@ -1307,19 +1288,19 @@ fn draw(p: &mut Painter, view: &mut View) -> bool {
         let field = Rect::new(MARGIN, y, content_w, 48.0);
         let hover = h(Hit::Folder).min(1.0);
         p.fill(field, 10.0, FIELD, 1.0);
-        p.outline(field.inflate(-0.5), 9.5, mix(LINE, ORANGE, hover * 0.8), 1.0, 1.0);
+        p.outline(field.inflate(-0.5), 9.5, mix(LINE, ACCENT, hover * 0.8), 1.0, 1.0);
         // A folder.
         let (fx, fy) = (field.x + 16.0, field.y + 16.0);
-        p.fill(Rect::new(fx, fy, 8.0, 5.0), 1.5, ORANGE, 1.0);
-        p.fill(Rect::new(fx, fy + 2.5, 18.0, 13.0), 2.5, ORANGE, 1.0);
-        p.fill(Rect::new(fx + 1.5, fy + 6.0, 15.0, 1.2), 0.0, 0xffffff, 0.35);
+        p.fill(Rect::new(fx, fy, 8.0, 5.0), 1.5, ACCENT, 1.0);
+        p.fill(Rect::new(fx, fy + 2.5, 18.0, 13.0), 2.5, ACCENT, 1.0);
+        p.fill(Rect::new(fx + 1.5, fy + 6.0, 15.0, 1.2), 0.0, ON_ACCENT, 0.35);
         let change = "Change";
         let (cw, _) = p.res.measure(change, 14.0, SEMIBOLD, 200.0, false);
         let path_x = field.x + 46.0;
         let path_w = field.w - 46.0 - cw - 32.0;
         let shown = fit_path(p.res, &folder.path, path_w);
         p.text(&shown, path_x, field.y + 14.0, path_w, 14.5, MEDIUM, TEXT, 1.0, false);
-        p.text(change, field.x + field.w - 16.0 - cw, field.y + 14.5, cw + 2.0, 14.0, SEMIBOLD, mix(ORANGE_LIGHT, 0xffa070, hover), 1.0, false);
+        p.text(change, field.x + field.w - 16.0 - cw, field.y + 14.5, cw + 2.0, 14.0, SEMIBOLD, mix(ACCENT_SOFT, ACCENT, hover), 1.0, false);
         targets.push((Hit::Folder, field));
         y += 48.0 + 8.0;
         if !folder.note.is_empty() {
@@ -1338,13 +1319,13 @@ fn draw(p: &mut Painter, view: &mut View) -> bool {
         let text_w = content_w - 64.0;
         p.text(&toggle.label, MARGIN, y + 11.0, text_w, 15.0, MEDIUM, TEXT, 1.0, false);
         p.text(&toggle.detail, MARGIN, y + 32.0, text_w, 13.0, REGULAR, TEXT_MUTED, 1.0, false);
-        // The switch: grey with a cross when off, orange with a tick when on.
+        // The switch: grey with a cross when off, white with a tick when on.
         let on = view.switches.get(i).copied().unwrap_or(0.0);
         let s = Rect::new(MARGIN + content_w - 42.0, y + 18.0, 42.0, 24.0);
-        p.fill(s, 12.0, mix(SWITCH_OFF, ORANGE, on), 1.0);
+        p.fill(s, 12.0, mix(SWITCH_OFF, ACCENT, on), 1.0);
         let knob_x = s.x + 12.0 + (s.w - 24.0) * ease_out(on);
-        p.circle(knob_x, s.y + 12.0, 9.0, 0xffffff, 1.0);
-        let mark = mix(SWITCH_OFF, ORANGE, on);
+        p.circle(knob_x, s.y + 12.0, 9.0, mix(0xffffff, ON_ACCENT, on), 1.0);
+        let mark = mix(SWITCH_OFF, ACCENT, on);
         if on > 0.5 {
             let (kx, ky) = (knob_x, s.y + 12.0);
             p.polyline(&[pt(kx - 4.0, ky), pt(kx - 1.0, ky + 3.0), pt(kx + 4.0, ky - 3.0)], 1.0, mark, 1.0, 1.8);
@@ -1367,7 +1348,7 @@ fn draw(p: &mut Painter, view: &mut View) -> bool {
         p.fill(track, 5.0, LINE, 1.0);
         let done_w = (content_w * view.progress_shown).max(10.0);
         let bar = Rect::new(MARGIN, y, done_w, 10.0);
-        if let Some(brush) = p.gradient(pt(bar.x, 0.0), pt(bar.x + content_w, 0.0), &[(0.0, ORANGE, 1.0), (1.0, ORANGE_LIGHT, 1.0)]) {
+        if let Some(brush) = p.gradient(pt(bar.x, 0.0), pt(bar.x + content_w, 0.0), &[(0.0, ACCENT_SOFT, 1.0), (1.0, ACCENT, 1.0)]) {
             // SAFETY: plain Direct2D call.
             unsafe { p.rt.FillRoundedRectangle(&bar.round(5.0), &brush) };
         }
@@ -1382,7 +1363,7 @@ fn draw(p: &mut Painter, view: &mut View) -> bool {
                 p.rt.PopAxisAlignedClip();
             }
         }
-        p.glow(pt(bar.x + bar.w, y + 5.0), 28.0, 12.0, ORANGE_LIGHT, 0.3);
+        p.glow(pt(bar.x + bar.w, y + 5.0), 28.0, 12.0, ACCENT, 0.3);
     }
 
     // Footer with the buttons, the main one rightmost.
@@ -1405,17 +1386,17 @@ fn draw(p: &mut Painter, view: &mut View) -> bool {
         let (hover, press) = (h(hit).min(1.0), (h(hit) - 1.0).max(0.0));
         let a = if enabled { 1.0 } else { 0.45 };
         if main {
-            let (top, bottom) = if page.danger { (RED_TOP, RED_BOTTOM) } else { (ORANGE_TOP, ORANGE_BOTTOM) };
+            let (top, bottom) = if page.danger { (RED_TOP, RED_BOTTOM) } else { (ACCENT, ACCENT_BOTTOM) };
             let lift = hover * 0.12 - press * 0.15;
             let (top, bottom) = (lighten(top, lift), lighten(bottom, lift));
-            p.glow(pt(r.x + r.w / 2.0, r.y + r.h / 2.0 + 6.0), r.w * 0.7, 30.0, if page.danger { RED_BOTTOM } else { ORANGE }, (0.18 + 0.22 * hover) * a);
+            p.glow(pt(r.x + r.w / 2.0, r.y + r.h / 2.0 + 6.0), r.w * 0.7, 30.0, if page.danger { RED_BOTTOM } else { ACCENT }, (0.18 + 0.22 * hover) * a);
             if let Some(brush) = p.gradient(pt(0.0, r.y), pt(0.0, r.y + r.h), &[(0.0, top, a), (1.0, bottom, a)]) {
                 // SAFETY: plain Direct2D call.
                 unsafe { p.rt.FillRoundedRectangle(&r.round(9.0), &brush) };
             }
             // A thin highlight along the top edge.
             p.fill(Rect::new(r.x + 8.0, r.y + 1.0, r.w - 16.0, 1.0), 0.0, 0xffffff, 0.25 * a);
-            p.text(label, r.x + (r.w - tw) / 2.0, r.y + 10.5, tw + 2.0, 14.5, SEMIBOLD, 0xffffff, a, false);
+            p.text(label, r.x + (r.w - tw) / 2.0, r.y + 10.5, tw + 2.0, 14.5, SEMIBOLD, if page.danger { 0xffffff } else { ON_ACCENT }, a, false);
         } else {
             p.fill(r, 9.0, mix(SECONDARY, SECONDARY_HOVER, hover - press * 0.5), a);
             p.outline(r.inflate(-0.5), 8.5, 0xffffff, 0.07 * a, 1.0);
@@ -1433,7 +1414,7 @@ fn draw(p: &mut Painter, view: &mut View) -> bool {
     if view.keyboard {
         if let Some((hit, r)) = targets.iter().find(|(hit, _)| Some(*hit) == view.focus) {
             let radius = if matches!(hit, Hit::Toggle(_) | Hit::Folder) { 12.0 } else { 11.0 };
-            p.outline(r.inflate(3.0), radius, ORANGE_LIGHT, 1.0, 2.0);
+            p.outline(r.inflate(3.0), radius, ACCENT, 1.0, 2.0);
         }
     }
     view.targets = targets;
