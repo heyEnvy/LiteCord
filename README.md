@@ -716,11 +716,6 @@ their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Discor
 artwork and fonts belong to Discord Inc. and its licensors and are not covered by LiteCord's
 licence.
 
-> [!NOTE]
-> LiteCord is a fork of [RustCord](https://github.com/VRonGitHub/RustCord) by VRonGitHub, with
-> its own name, look and changes. Credit for the app it is built on goes to RustCord and its
-> contributors.
-
 <div align="center">
 <sub>Made with Rust. Not affiliated with Discord Inc.</sub>
 </div>
