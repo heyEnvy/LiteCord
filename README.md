@@ -696,12 +696,11 @@ cargo clippy --workspace
 
 By contributing you agree that your contribution is released under the project's licence.
 
-Found a security problem? Please [report it privately](https://github.com/heyEnvy/LiteCord/security/advisories/new)
-instead of opening an issue (see [SECURITY.md](SECURITY.md)).
-
 ## License
 
-LiteCord is released under the [PolyForm Noncommercial License 1.0.0](LICENSE):
+LiteCord is a fork of [RustCord](https://github.com/VRonGitHub/RustCord) by VRonGitHub, with its
+own name, look and changes. Both are released under the
+[PolyForm Noncommercial License 1.0.0](LICENSE):
 
 - You may use it, change it and share it for free, for anything noncommercial.
 - Credit is required. Every copy and every project built on LiteCord's code must keep this line
