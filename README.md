@@ -224,6 +224,13 @@ xattr -dr com.apple.quarantine /Applications/LiteCord.app
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/layout-row.png" alt="The server list as a row across the top of the see-through Transparent look"><br><sub><b>Server list as a row:</b> across the top or bottom, with the Dock-style magnify</sub></td>
+    <td width="50%"><img src="docs/screenshots/layout-custom.png" alt="A custom layout with the member list on the left and the server list, channel list and user panel on the right"><br><sub><b>Your layout:</b> move the lists and the user panel to either side from the Layout button</sub></td>
+  </tr>
+</table>
+
 <sub>Screenshots are from demo mode (`--demo`), which runs with simulated servers and no account.</sub>
 
 <a id="benchmarks"></a>
