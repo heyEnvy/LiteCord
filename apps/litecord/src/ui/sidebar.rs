@@ -889,8 +889,10 @@ impl LiteCord {
                 if rail_tip(home, &t, crate::i18n::tr("Direct Messages")).clicked() {
                     clicked = Some(None);
                 }
-                // DMs with unread mentions, newest first, each with its count.
-                for id in self.store.dm_list().into_iter().filter(|c| self.store.mentions(*c) > 0) {
+                // DMs with unread mentions, newest first, each with its count, and the
+                // private call you're in.
+                let dm_call = self.voice.as_ref().map(|v| v.channel);
+                for id in self.store.dm_list().into_iter().filter(|c| self.store.mentions(*c) > 0 || Some(*c) == dm_call) {
                     let Some(c) = self.store.channels.get(&id) else { continue };
                     let name = self.store.label(c);
                     let r = server_icon(
@@ -907,7 +909,7 @@ impl LiteCord {
                                 c.recipients.first().map(|u| u.avatar_or_default(96))
                             },
                             label: &acronym(&name),
-                            voice: false,
+                            voice: Some(id) == dm_call,
                         },
                     );
                     let r = rail_tip(r, &t, &name);

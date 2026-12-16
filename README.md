@@ -202,6 +202,7 @@ xattr -dr com.apple.quarantine /Applications/LiteCord.app
 - 🎨 **Looks like Discord:** Discord's layout, icons, font, colours, Nitro gradient themes and menus, rebuilt natively.
 - 🎙️ **Voice, video and Go Live:** calls with noise suppression and echo cancellation, camera, screen sharing up to 60 fps, soundboard.
 - 🧩 **LiteMods:** a built-in mod system with ports of popular Vencord plugins, plus Vencord/BetterDiscord themes.
+- 🪟 **Your layout:** move the server list (even to a row across the top or bottom with a Dock-style magnify), channel list, member list and user panel to either side, in the layout editor.
 - 🔒 **Private:** no telemetry, no tracking calls, your token stays in your system's credential store.
 - 🖥️ **Windows, Linux and macOS:** a Windows installer (or Scoop), and experimental Linux and macOS builds.
 
@@ -210,7 +211,7 @@ xattr -dr com.apple.quarantine /Applications/LiteCord.app
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/themes.png" alt="The same chat in the Classic look and the see-through macOS look"><br><sub><b>Two looks:</b> Classic, or see-through like macOS, plus every Nitro colour theme</sub></td>
+    <td width="50%"><img src="docs/screenshots/themes.png" alt="The same chat in the Classic look and the see-through macOS look"><br><sub><b>Two looks:</b> Classic, or the see-through Transparent look, plus every Nitro colour theme</sub></td>
     <td width="50%"><img src="docs/screenshots/process-viewer.png" alt="The Process Viewer"><br><sub><b>Process Viewer:</b> see exactly what LiteCord uses</sub></td>
   </tr>
   <tr>
@@ -442,10 +443,12 @@ Still stuck? [Report it](https://github.com/heyEnvy/LiteCord/issues/new?template
 <details>
 <summary><b>🎙️ Voice and video</b></summary>
 
-- Voice channels and calls: mute, deafen, devices, volumes, Voice Isolation (noise suppression),
+- Voice channels and calls: mute, deafen, devices, volumes, Voice Isolation (DeepFilterNet3 noise suppression),
   echo cancellation (WebRTC's AEC3), ping stats and automatic rejoin
 - Per-person volume (0–200 %) and local mute, plus server mute, deafen and disconnect with permissions
 - Camera video in calls
+- A private call's avatar shows under the Direct Messages icon, one click from its chat
+- Joins pick a nearby voice server, as Discord does
 - Go Live: share a screen or window at 720p, 1080p or source quality, 15–60 fps, with audio
   (Windows 10 version 2004 or newer, or Linux with PulseAudio or PipeWire); watch other people's
   streams, up to four at once, each playing in its tile, or one on the stage with the call below it
@@ -462,6 +465,7 @@ Still stuck? [Report it](https://github.com/heyEnvy/LiteCord/issues/new?template
 - Statuses, custom statuses and activities; set your own from the account menu
 - Rich Presence: games that support Discord's RPC show up as your activity
 - Spotify: see what friends are playing, a Spotify controller and Listen Along
+- Save an avatar or banner at full size, and show profile colour codes (click one to copy it)
 
 </details>
 
@@ -470,7 +474,13 @@ Still stuck? [Report it](https://github.com/heyEnvy/LiteCord/issues/new?template
 
 - Discord's Dark, Ash and Onyx themes, your account's Nitro client theme and every Nitro gradient preset
 - Discord's font (gg sans), icons and layout sizes, including a resizable sidebar
-- Vencord and BetterDiscord themes through [LiteMods](#litemods)
+- Vencord and BetterDiscord themes through [LiteMods](#litemods), with theme background pictures
+- Layout editor (the pen button in the title bar): drag the server list, channel list, member list and
+  user panel to a side or click one to send it across; the server list can also be a row along the top
+  or bottom. Resize the lists, hide panels with their handles, and Reset restores Discord's layout
+- Transparent theme: a see-through window with Strong, Mica or Off blur, that stays see-through
+  while unfocused, with automatic text contrast and your own text colours
+- Square avatars, and a Dock-style magnify for the server list
 
 </details>
 
