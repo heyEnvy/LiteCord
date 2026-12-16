@@ -359,6 +359,16 @@ struct DeepFilter {
     late: u32,
 }
 
+/// DeepFilterNet3's settings. Its own defaults put out pure silence wherever it judges the
+/// sound noise only (a "zero mask" below -10 dB local SNR), which in a noisy room, with the
+/// gain control before it, lands inside words: speech cut to bits. Without that stage the
+/// noise is still turned down, smoothly; the stage thresholds are its command-line tool's.
+fn deep_params() -> df::tract::RuntimeParams {
+    // (Measured with speech, room noise and the gain control: 23 of 1142 speech hops came
+    // out as silence with the default -10 dB, 10 at -15 dB, none without the stage.)
+    df::tract::RuntimeParams::new(1, 0.0, 100.0, -100.0, 35.0, 35.0, df::tract::ReduceMask::MEAN)
+}
+
 const FRAME: usize = 960;
 /// The longest the audio thread waits for a frame in a burst; past it the frame is silence.
 const DEEP_WAIT: std::time::Duration = std::time::Duration::from_millis(5);
@@ -372,7 +382,7 @@ impl DeepFilter {
         let shared = state.clone();
         let spawned = std::thread::Builder::new().name("deepfilter".into()).spawn(move || {
             let started = std::time::Instant::now();
-            let mut model = match df::tract::DfTract::new(df::tract::DfParams::default(), &df::tract::RuntimeParams::default_with_ch(1)) {
+            let mut model = match df::tract::DfTract::new(df::tract::DfParams::default(), &deep_params()) {
                 Ok(m) if m.hop_size > 0 && FRAME % m.hop_size == 0 => m,
                 Ok(_) => {
                     log::warn!("voice isolation: DeepFilterNet3 has an unexpected hop size; RNNoise stays");

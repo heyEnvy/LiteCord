@@ -49,6 +49,8 @@ pub struct Dock {
     /// How much bigger than 1 the scale gets: (max() - 1) × how far eased in.
     grow: f32,
     reach: f32,
+    /// The list runs across the window: positions are x, not y.
+    horizontal: bool,
 }
 
 impl Dock {
@@ -60,7 +62,7 @@ impl Dock {
 
     /// The same with a different reach (the small preview in Settings).
     pub fn with_reach(pointer: f32, top: f32, amount: f32, reach: f32) -> Self {
-        let mut dock = Self { at: pointer, top, grow: (max() - 1.0) * amount.clamp(0.0, 1.0), reach: reach.max(1.0) };
+        let mut dock = Self { at: pointer, top, grow: (max() - 1.0) * amount.clamp(0.0, 1.0), reach: reach.max(1.0), horizontal: false };
         // The spot drawn under the pointer: Y(at) = at + grow·∫ from the top
         // rises steadily with `at`, so halving finds it (well under a
         // point after 24 steps over the most it can be off).
@@ -109,23 +111,28 @@ impl Dock {
     /// An icon laid out at `rest`, as drawn: moved and grown about its centre.
     pub fn icon(&self, rest: Rect) -> Rect {
         let c = rest.center();
-        Rect::from_center_size(egui::pos2(c.x, self.map(c.y)), rest.size() * self.scale(c.y))
+        let (centre, along) = if self.horizontal { (egui::pos2(self.map(c.x), c.y), c.x) } else { (egui::pos2(c.x, self.map(c.y)), c.y) };
+        Rect::from_center_size(centre, rest.size() * self.scale(along))
     }
 
     /// A row laid out at `rest`, as drawn: where it answers the pointer.
     /// Rows drawn this way meet edge to edge, as they are laid out.
     pub fn row(&self, rest: Rect) -> Rect {
-        Rect::from_x_y_ranges(rest.x_range(), self.map(rest.top())..=self.map(rest.bottom()))
+        if self.horizontal {
+            Rect::from_x_y_ranges(self.map(rest.left())..=self.map(rest.right()), rest.y_range())
+        } else {
+            Rect::from_x_y_ranges(rest.x_range(), self.map(rest.top())..=self.map(rest.bottom()))
+        }
     }
 
     /// This frame's Dock for the server list shown in `rail`, or None while
     /// it rests. `on` is false when the theme has no Dock or a server is
-    /// being dragged.
-    pub fn update(ui: &Ui, rail: Rect, on: bool) -> Option<Dock> {
+    /// being dragged. `horizontal`: the list runs across the window.
+    pub fn update(ui: &Ui, rail: Rect, on: bool, horizontal: bool) -> Option<Dock> {
         let id = egui::Id::new("server_dock");
         let pointer = ui.ctx().pointer_hover_pos().filter(|_| on && ui.rect_contains_pointer(rail));
         if let Some(p) = pointer {
-            ui.data_mut(|d| d.insert_temp(id, p.y));
+            ui.data_mut(|d| d.insert_temp(id, if horizontal { p.x } else { p.y }));
         }
         let ease = if crate::ui::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed) { 0.0 } else { EASE };
         let t = ui.ctx().animate_bool_with_time(id, pointer.is_some(), ease);
@@ -134,8 +141,9 @@ impl Dock {
         }
         // Eased at both ends, like the Dock's own.
         let amount = t * t * (3.0 - 2.0 * t);
-        let y = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(rail.center().y);
-        Some(Dock::new(y, rail.top(), amount))
+        let (centre, start) = if horizontal { (rail.center().x, rail.left()) } else { (rail.center().y, rail.top()) };
+        let at = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(centre);
+        Some(Dock { horizontal, ..Dock::new(at, start, amount) })
     }
 
     /// The Dock the server list set for this frame.
@@ -222,5 +230,17 @@ mod tests {
     fn at_rest_nothing_moves() {
         let d = Dock::new(120.0, 0.0, 0.0);
         assert_eq!(d.icon(icon(3)), icon(3));
+    }
+
+    #[test]
+    fn across_the_window_it_magnifies_along_x() {
+        let dock = Dock { horizontal: true, ..Dock::new(100.0, 0.0, 1.0) };
+        let rest = Rect::from_min_size(egui::pos2(96.0, 16.0), egui::vec2(40.0, 40.0));
+        let drawn = dock.icon(rest);
+        assert!(drawn.width() > rest.width());
+        assert_eq!(drawn.center().y, rest.center().y);
+        let row = dock.row(Rect::from_min_size(egui::pos2(96.0, 0.0), egui::vec2(48.0, 72.0)));
+        assert_eq!((row.top(), row.bottom()), (0.0, 72.0));
+        assert!(row.width() > 48.0);
     }
 }

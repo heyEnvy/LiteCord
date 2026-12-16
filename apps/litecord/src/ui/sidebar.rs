@@ -853,9 +853,8 @@ impl LiteCord {
         // below (not while a server or folder is dragged: the drop marks
         // follow the layout).
         let rail = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), list_h));
-        // (The Dock magnifies down a side only.)
-        let docked = !across && (super::ui_theme::current().dock() || self.rencord.enabled(rencord::plugins::ui_plugins::DOCK_ID).is_some());
-        let dock = super::dock::Dock::update(ui, rail, docked && !dragging);
+        let docked = super::ui_theme::current().dock() || self.rencord.enabled(rencord::plugins::ui_plugins::DOCK_ID).is_some();
+        let dock = super::dock::Dock::update(ui, rail, docked && !dragging, across);
         super::dock::Dock::set_current(ui.ctx(), dock);
         // No drag-to-scroll (Discord's rail has none): a drag moves a server or folder.
         // (Across the window a plain wheel scrolls it sideways: egui's own.)
@@ -954,7 +953,8 @@ impl LiteCord {
                     // Separator: a 32 px hairline, then 9 px to the first server.
                     let (rect, _) = ui.allocate_exact_size(row_size(9.0), Sense::hover());
                     if across {
-                        ui.painter().vline(rect.left() + 0.5, (rect.center().y - 16.0)..=(rect.center().y + 16.0), Stroke::new(1.0_f32, t.border_subtle));
+                        let (x, half) = dock.map_or((rect.left() + 0.5, 16.0), |d| (d.map(rect.left() + 0.5), 16.0 * d.scale(rect.left())));
+                        ui.painter().vline(x, (rect.center().y - half)..=(rect.center().y + half), Stroke::new(1.0_f32, t.border_subtle));
                     } else {
                         let (y, half) = dock.map_or((rect.top() + 0.5, 16.0), |d| (d.map(rect.top() + 0.5), 16.0 * d.scale(rect.top())));
                         ui.painter().hline((rect.center().x - half)..=(rect.center().x + half), y, Stroke::new(1.0_f32, t.border_subtle));
@@ -1103,8 +1103,13 @@ impl LiteCord {
                         if let Some(d) = dock {
                             // As wide as the biggest icon in it, from where its
                             // first row is drawn to where its last one ends.
-                            let widest = d.scale(d.nearest(bg.y_range()));
-                            bg = Rect::from_min_max(pos2(rect.center().x - 4.0 - 20.0 * widest, d.map(bg.top())), pos2(rect.center().x + 4.0 + 20.0 * widest, d.map(bg.bottom())));
+                            bg = if across {
+                                let widest = d.scale(d.nearest(bg.x_range()));
+                                Rect::from_min_max(pos2(d.map(bg.left()), rect.center().y - 4.0 - 20.0 * widest), pos2(d.map(bg.right()), rect.center().y + 4.0 + 20.0 * widest))
+                            } else {
+                                let widest = d.scale(d.nearest(bg.y_range()));
+                                Rect::from_min_max(pos2(rect.center().x - 4.0 - 20.0 * widest, d.map(bg.top())), pos2(rect.center().x + 4.0 + 20.0 * widest, d.map(bg.bottom())))
+                            };
                         }
                         ui.painter().set(bg_idx, egui::Shape::rect_filled(bg, 16.0, fcolor.gamma_multiply(0.18)));
                         spans.push((if across { Rect::from_x_y_ranges(top..=bottom, rect.y_range()) } else { Rect::from_x_y_ranges(rect.x_range(), top..=bottom) }, bg, fid));
