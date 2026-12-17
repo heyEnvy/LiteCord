@@ -47,6 +47,9 @@ pub struct AudioSettings {
     /// Discord's "Stream Attenuation": how much (`0.0..=1.0`) watched Go Live audio is
     /// lowered while someone else in the call talks; `0.0` leaves it alone.
     pub stream_attenuation: f32,
+    /// The microphone's equalizer: bass, mid and treble in dB (`-12.0..=12.0`, 0 leaves a
+    /// band alone). Applied to the voice after noise suppression.
+    pub equalizer_db: [f32; 3],
 }
 impl Default for AudioSettings {
     fn default() -> Self {
@@ -62,6 +65,7 @@ impl Default for AudioSettings {
             input_sensitivity_db: f32::from(crate::audio::SEND_THRESHOLD_DB),
             automatic_sensitivity: false,
             stream_attenuation: 0.0,
+            equalizer_db: [0.0; 3],
         }
     }
 }
@@ -79,6 +83,8 @@ static ISOLATION: AtomicBool = AtomicBool::new(false);
 static ECHO_CANCELLATION: AtomicBool = AtomicBool::new(false);
 static GAIN_CONTROL: AtomicBool = AtomicBool::new(false);
 static STREAM_ATTENUATION: AtomicU32 = AtomicU32::new(0);
+/// The equalizer's bass, mid and treble (dB, as `f32` bits).
+static EQUALIZER: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 
 fn devices() -> std::sync::MutexGuard<'static, (Option<String>, Option<String>)> {
     DEVICES
@@ -115,6 +121,10 @@ pub fn set_audio_settings(settings: &AudioSettings) {
         0.0
     };
     STREAM_ATTENUATION.store(attenuation.to_bits(), Ordering::Release);
+    for (band, db) in EQUALIZER.iter().zip(settings.equalizer_db) {
+        let db = if db.is_finite() { db.clamp(-crate::eq::MAX_DB, crate::eq::MAX_DB) } else { 0.0 };
+        band.store(db.to_bits(), Ordering::Release);
+    }
     let mut chosen = devices();
     let wanted = (settings.input_device.clone(), settings.output_device.clone());
     if *chosen != wanted {
@@ -138,7 +148,13 @@ pub fn audio_settings() -> AudioSettings {
         input_sensitivity_db: f32::from(send_threshold_db()),
         automatic_sensitivity: AUTO_SENSITIVITY.load(Ordering::Acquire),
         stream_attenuation: stream_attenuation(),
+        equalizer_db: equalizer(),
     }
+}
+
+/// The equalizer's bass, mid and treble in dB.
+pub(crate) fn equalizer() -> [f32; 3] {
+    std::array::from_fn(|i| f32::from_bits(EQUALIZER[i].load(Ordering::Acquire)))
 }
 
 /// How much watched streams are lowered while others talk (`0.0..=1.0`).
@@ -256,6 +272,8 @@ pub(crate) struct Processing {
     /// DeepFilterNet3 on its own thread: once loaded it denoises in RNNoise's place
     /// (RNNoise still detects speech, and covers the few hundred ms it takes to load).
     deep: Option<DeepFilter>,
+    /// The equalizer, while a band is moved (see `eq.rs`).
+    eq: Option<crate::eq::Equalizer>,
     /// RNNoise's speech probability for the last frame (the larger of its two hops); 0
     /// while Voice Isolation is off.
     speech: f32,
@@ -322,6 +340,12 @@ impl Processing {
                 deep.pause();
             }
             self.speech = 0.0;
+        }
+        let bands = equalizer();
+        if crate::eq::needed(bands) {
+            self.eq.get_or_insert_default().apply(frame, bands);
+        } else {
+            self.eq = None;
         }
         scale(frame, input_gain());
         raised
@@ -608,8 +632,10 @@ mod tests {
             input_sensitivity_db: -200.0,
             automatic_sensitivity: true,
             stream_attenuation: 7.0,
+            equalizer_db: [30.0, f32::NAN, -30.0],
         });
         let now = audio_settings();
+        assert_eq!(now.equalizer_db, [12.0, 0.0, -12.0], "bands stay within 12 dB, and a bad value is flat");
         assert!(now.listen_to_mic && now.echo_cancellation);
         assert_eq!(now.input_sensitivity_db, -80.0);
         assert_eq!(now.input_device.as_deref(), Some("wasapi:mic"));
@@ -627,6 +653,26 @@ mod tests {
         assert_eq!(device_revision(), revision);
         assert_eq!(output_gain(), 1.5);
         set_audio_settings(&AudioSettings::default());
+    }
+
+    #[test]
+    fn the_equalizer_runs_only_while_a_band_is_moved() {
+        let _serial = test_serial();
+        let mut processing = Processing::default();
+        let mut frame = [0.1f32; 960];
+        processing.apply(&mut frame);
+        assert!(processing.eq.is_none() && frame == [0.1; 960], "flat: no stage, the microphone as it is");
+        // A steady level is all bass: the low shelf's +9 dB takes 0.1 to about 0.28.
+        set_audio_settings(&AudioSettings { equalizer_db: [9.0, 0.0, 0.0], ..Default::default() });
+        for _ in 0..5 {
+            frame = [0.1; 960];
+            processing.apply(&mut frame);
+        }
+        assert!(processing.eq.is_some() && (frame[959] - 0.28).abs() < 0.02, "got {}", frame[959]);
+        set_audio_settings(&AudioSettings::default());
+        frame = [0.1; 960];
+        processing.apply(&mut frame);
+        assert!(processing.eq.is_none() && frame == [0.1; 960], "back to flat, the stage is freed");
     }
 
     #[test]

@@ -3787,6 +3787,7 @@ impl LiteCord {
             self.voice_ui.changed();
         }
         }
+        self.equalizer_rows(ui, t);
         subheading(ui, t, "Input Mode");
         let ptt = self.voice_ui.prefs.push_to_talk;
         let activity = if auto { "LiteCord sends while it hears you speak." } else { "LiteCord sends while you speak, above the Input Sensitivity level." };
@@ -3919,6 +3920,45 @@ impl LiteCord {
 }
 
 impl crate::app::LiteCord {
+    /// Settings → Voice & Video → Equalizer: bass, mid and treble of your microphone, and a few
+    /// starting points.
+    fn equalizer_rows(&mut self, ui: &mut Ui, t: &Theme) {
+        const PRESETS: [(&str, [f32; 3]); 5] = [
+            ("Flat", [0.0, 0.0, 0.0]),
+            ("Warmer", [4.0, 0.0, -2.0]),
+            ("Brighter", [-2.0, 1.0, 4.0]),
+            ("Clearer voice", [-4.0, 3.0, 1.0]),
+            ("Less bass", [-6.0, 0.0, 0.0]),
+        ];
+        subheading(ui, t, "Equalizer");
+        let bands = self.voice_ui.prefs.equalizer;
+        let preset = PRESETS.iter().position(|(_, p)| *p == bands);
+        let names: Vec<&str> = std::iter::once("Custom").chain(PRESETS.iter().map(|(n, _)| *n)).collect();
+        if let Some(i) = choice_row(ui, t, "mic_eq_preset", "Preset", "Shapes your voice before it is sent. The microphone test plays it back.", &names, preset.map_or(0, |p| p + 1)) {
+            if i > 0 {
+                self.voice_ui.prefs.equalizer = PRESETS[i - 1].1;
+                self.voice_ui.changed();
+            }
+        }
+        for (i, name) in ["Bass", "Mid", "Treble"].into_iter().enumerate() {
+            field_label(ui, t, name);
+            let (track, _) = ui.allocate_exact_size(vec2(ui.available_width().min(420.0), 24.0), Sense::hover());
+            let mut v = self.voice_ui.prefs.equalizer[i].clamp(-12.0, 12.0) + 12.0;
+            let (changed, done) = super::voice_menu::paint_slider_fmt(ui, t, egui::Id::new(("settings_mic_eq", i)), track, &mut v, 24.0, |v| format!("{:+.0} dB", v - 12.0));
+            if changed || done {
+                // (Whole dB.)
+                self.voice_ui.prefs.equalizer[i] = (v - 12.0).round();
+                if done {
+                    self.voice_ui.changed();
+                } else {
+                    self.voice_ui.apply();
+                }
+            }
+            ui.add_space(6.0);
+        }
+        ui.add_space(8.0);
+    }
+
     /// Settings → Voice & Video → Sounds: which sound pack plays in place of Discord's call
     /// sounds, and importing or removing one.
     fn sound_pack_rows(&mut self, ui: &mut Ui, t: &Theme) {
