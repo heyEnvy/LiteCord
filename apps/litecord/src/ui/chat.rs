@@ -3063,10 +3063,15 @@ impl LiteCord {
                 // The copy that covers the cell, cropped to it.
                 let (cw, ch) = cover(iw, ih, rect.size());
                 ui.painter().rect_filled(rect, rounding, crate::style::overlay(0.06));
-                super::paint_cover(ui, rect, &picture_url(a, cw, ch), rounding);
-                super::note_media(ui, &resp, if proxy.starts_with("bytes://") { proxy } else { &a.url }, &a.url);
-                if resp.clicked() {
-                    actions.push(UiAction::View(attachment_view(a)));
+                let picture = picture_url(a, cw, ch);
+                if super::held_back(ui.ctx(), &picture) {
+                    super::data_saver_card(ui, rect, rounding, a.placeholder.as_deref(), &picture, Some(a.size), resp.clicked());
+                } else {
+                    super::paint_cover(ui, rect, &picture, rounding);
+                    super::note_media(ui, &resp, if proxy.starts_with("bytes://") { proxy } else { &a.url }, &a.url);
+                    if resp.clicked() {
+                        actions.push(UiAction::View(attachment_view(a)));
+                    }
                 }
             }
         }

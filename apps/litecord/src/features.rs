@@ -689,6 +689,8 @@ impl Layout {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ChatPrefs {
+    /// Data saver: pictures in chat wait to be clicked before they load.
+    pub data_saver: bool,
     /// Settings → Language & Time → Time format: 1 12-hour, 2 24-hour, else
     /// Auto (the language's own clock, Discord's default). None until chosen.
     pub time_format: Option<u8>,
@@ -716,6 +718,7 @@ pub struct ChatPrefs {
 impl Default for ChatPrefs {
     fn default() -> Self {
         Self {
+            data_saver: false,
             time_format: None,
             hour24: false,
             animate_stickers: 0,
@@ -828,6 +831,18 @@ pub struct AppearancePrefs {
     pub ui_density: u8,
     /// How long LiteCord's pop-up messages stay, in seconds (5 by default).
     pub toast_seconds: u32,
+    /// A colour theme of its own for some servers, by server id: the same choices as
+    /// `theme_color` ("none", "preset:<id>" or RGB). A server without one uses `theme_color`.
+    pub server_colour_themes: std::collections::BTreeMap<String, String>,
+}
+
+impl AppearancePrefs {
+    /// The Nitro colour theme choice for `guild` (`None`: no server, a DM): that server's own,
+    /// else `theme_color`. A `None` result is "your Discord theme".
+    pub fn colour_theme_for(&self, guild: Option<Id>) -> Option<&str> {
+        let own = guild.and_then(|g| self.server_colour_themes.get(&g.0.to_string()));
+        own.map(String::as_str).or(self.theme_color.as_deref())
+    }
 }
 
 impl Default for AppearancePrefs {
@@ -852,6 +867,7 @@ impl Default for AppearancePrefs {
             profile_colour_codes: false,
             ui_density: 1,
             toast_seconds: 5,
+            server_colour_themes: Default::default(),
         }
     }
 }
@@ -1137,6 +1153,7 @@ pub fn apply_prefs(prefs: &LocalPrefs) {
     crate::ui::DENSITY.store(prefs.appearance.ui_density.min(2), Relaxed);
     crate::ui::COMPACT_AVATARS.store(prefs.chat.compact_avatars, Relaxed);
     crate::ui::PROFILE_THEMES.store(prefs.appearance.profile_themes, Relaxed);
+    crate::ui::DATA_SAVER.store(prefs.chat.data_saver, Relaxed);
     crate::ui::SQUARE_AVATARS.store(prefs.appearance.square_avatars, Relaxed);
     crate::ui::CUSTOM_SATURATION.store(if prefs.accessibility.saturation_custom { prefs.accessibility.saturation.clamp(0.0, 1.0) } else { 1.0 }.to_bits(), Relaxed);
     crate::ui::HIDE_INVITES.store(prefs.streaming_hides(|p| p.streamer_hide_invites), Relaxed);
@@ -2151,6 +2168,24 @@ impl LiteCord {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_server_with_its_own_colour_theme_uses_it_and_the_rest_use_the_global_one() {
+        use discord::model::Id;
+        let mut look = super::AppearancePrefs::default();
+        assert_eq!(look.colour_theme_for(Some(Id(7))), None, "your Discord theme");
+        look.theme_color = Some("preset:3".into());
+        look.server_colour_themes.insert("7".into(), "none".into());
+        assert_eq!(look.colour_theme_for(Some(Id(7))), Some("none"));
+        assert_eq!(look.colour_theme_for(Some(Id(8))), Some("preset:3"), "another server");
+        assert_eq!(look.colour_theme_for(None), Some("preset:3"), "a DM");
+        look.server_colour_themes.clear();
+        assert_eq!(look.colour_theme_for(Some(Id(7))), Some("preset:3"), "the rule removed");
+        // Saved in prefs.json as a flat key.
+        look.server_colour_themes.insert("7".into(), "rgb".into());
+        let json = serde_json::to_value(&look).unwrap();
+        assert_eq!(json["server_colour_themes"]["7"], "rgb");
+    }
+
     use super::merge_changed;
     use serde_json::json;
 
@@ -2193,7 +2228,7 @@ mod tests {
             assert!(obj.contains_key(key), "{key}");
         }
         for (key, value) in obj {
-            assert!(!value.is_object() || ["experiments", "forum_views"].contains(&key.as_str()), "{key} is nested");
+            assert!(!value.is_object() || ["experiments", "forum_views", "server_colour_themes"].contains(&key.as_str()), "{key} is nested");
         }
         // An empty (or older, shorter) file: every group's defaults.
         let empty: super::LocalPrefs = serde_json::from_str("{}").unwrap();

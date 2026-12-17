@@ -2417,7 +2417,22 @@ impl LiteCord {
         // Discord's Nitro colour themes.
         subheading(ui, t, "Colour Themes");
         note(ui, t, "Tints all of LiteCord with one of Discord's gradients. The first one follows the theme you picked in Discord.");
-        let choice = self.prefs.appearance.theme_color.clone();
+        // A server can have a colour theme of its own (the one you're in, when you opened
+        // Settings from it).
+        let guild_name = self.current_guild.and_then(|g| self.store.guilds.get(&g)).map(|g| g.guild.name.clone());
+        let scope_id = egui::Id::new("settings_colour_scope");
+        let for_server = guild_name.is_some() && ui.data(|d| d.get_temp::<bool>(scope_id)).unwrap_or(false);
+        if let Some(name) = &guild_name {
+            let options = [crate::i18n::tr("Every server"), name.as_str()];
+            if let Some(i) = choice_row(ui, t, "colour_scope", "Applies to", "Give the server you're in a colour theme of its own.", &options, usize::from(for_server)) {
+                ui.data_mut(|d| d.insert_temp(scope_id, i == 1));
+            }
+        }
+        let own_key = self.current_guild.filter(|_| for_server).map(|g| g.0.to_string());
+        let choice = match &own_key {
+            Some(k) => self.prefs.appearance.server_colour_themes.get(k).cloned(),
+            None => self.prefs.appearance.theme_color.clone(),
+        };
         let account: Option<crate::style::Gradient> = match self.client_theme.preset.and_then(crate::style::gradient_preset) {
             Some(p) => Some(p.gradient()),
             None => {
@@ -2429,7 +2444,9 @@ impl LiteCord {
         let mut new_choice: Option<Option<String>> = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            if color_swatch(ui, t, account.as_ref(), plain, choice.is_none(), "Your Discord theme").clicked() {
+            // (A server's own list starts at the plain colours: "your Discord theme" is
+            // what everywhere else uses.)
+            if own_key.is_none() && color_swatch(ui, t, account.as_ref(), plain, choice.is_none(), "Your Discord theme").clicked() {
                 new_choice = Some(None);
             }
             if color_swatch(ui, t, None, plain, choice.as_deref() == Some("none"), "Default colours (no gradient)").clicked() {
@@ -2447,8 +2464,22 @@ impl LiteCord {
                 new_choice = Some(Some(crate::rgb::CHOICE.into()));
             }
         });
+        if own_key.is_some() && choice.is_some() {
+            ui.add_space(8.0);
+            if Button::new(ButtonKind::Secondary, crate::i18n::tr("Same as every server")).show(ui, t).clicked() {
+                new_choice = Some(None);
+            }
+        }
         if let Some(c) = new_choice {
-            self.prefs.appearance.theme_color = c;
+            match (own_key, c) {
+                (Some(k), Some(v)) => {
+                    self.prefs.appearance.server_colour_themes.insert(k, v);
+                }
+                (Some(k), None) => {
+                    self.prefs.appearance.server_colour_themes.remove(&k);
+                }
+                (None, c) => self.prefs.appearance.theme_color = c,
+            }
             crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
             self.apply_theme();
         }
@@ -2526,6 +2557,10 @@ impl LiteCord {
 
         section(ui, t, 3, "Messages");
         subheading(ui, t, "Show images, videos and lolcats...");
+        if let Some(v) = toggle_row(ui, t, "Data saver", "Pictures in chat, GIFs included, load when you click them, and show their size first. For slow connections and data plans.", self.prefs.chat.data_saver) {
+            self.prefs.chat.data_saver = v;
+            self.save_prefs();
+        }
         if ready {
             self.discord_toggle(ui, t, "inline_embed_media", "When posted as links to chat", "", false, true);
             self.discord_toggle(ui, t, "inline_attachment_media", "When uploaded directly to Discord", "", false, true);

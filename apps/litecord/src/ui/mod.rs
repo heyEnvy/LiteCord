@@ -1103,6 +1103,9 @@ pub fn dense(h: f32) -> f32 {
         _ => h,
     }
 }
+/// Settings → Appearance → Messages → Data saver: pictures in chat load when clicked.
+pub static DATA_SAVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Appearance → other people's profiles in their own colours.
 pub static PROFILE_THEMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// Appearance → avatars as rounded squares.
@@ -1722,6 +1725,13 @@ pub fn menu_media(ctx: &egui::Context) -> Option<(String, String)> {
 /// when it arrives it fades in over that preview (95 % in 0.2 s), unless it
 /// was already loaded or motion is off.
 pub fn media_image(ui: &mut Ui, url: String, size: egui::Vec2, rounding: f32, placeholder: Option<&str>) -> egui::Response {
+    if held_back(ui.ctx(), &url) {
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+        let ask = ui.interact(rect, resp.id.with("data_saver"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        data_saver_card(ui, rect, rounding, placeholder, &url, None, ask.clicked());
+        // (Hover only: the click asked for the picture and doesn't open it.)
+        return resp;
+    }
     let ready = matches!(egui::Image::new(url.as_str()).load_for_size(ui.ctx(), size), Ok(egui::load::TexturePoll::Ready { .. }));
     let fade = egui::Id::new(("media_fade", url.as_str()));
     if ready {
@@ -1740,6 +1750,31 @@ pub fn media_image(ui: &mut Ui, url: String, size: egui::Vec2, rounding: f32, pl
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     ui.painter().add(media_stand_in(ui.ctx(), rect, rounding, placeholder));
     resp
+}
+
+/// Whether the data saver is holding the picture `url` back: it is on and the picture
+/// hasn't been clicked yet (that stays so until LiteCord closes).
+pub fn held_back(ctx: &egui::Context, url: &str) -> bool {
+    DATA_SAVER.load(std::sync::atomic::Ordering::Relaxed) && !ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("data_saver_asked", url)))).unwrap_or(false)
+}
+
+/// A held-back picture's place: its blurred preview, or a quiet box, saying it loads on a
+/// click (and how big it is, when known). `clicked` asks for the picture.
+pub fn data_saver_card(ui: &Ui, rect: Rect, rounding: impl Into<egui::Rounding>, placeholder: Option<&str>, url: &str, bytes: Option<u64>, clicked: bool) {
+    ui.painter().add(media_stand_in(ui.ctx(), rect, rounding, placeholder));
+    let label = crate::i18n::tr("Click to load");
+    let text = bytes.map_or_else(|| label.to_string(), |b| format!("{label} · {}", human_size(b)));
+    let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(13.0), Color32::WHITE);
+    let pill = Rect::from_center_size(rect.center(), galley.size() + vec2(20.0, 12.0));
+    // (A narrow picture shows less rather than spilling out of its box.)
+    if pill.width() <= rect.width() {
+        ui.painter().rect_filled(pill, 20.0, Color32::from_black_alpha(153));
+        ui.painter().galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
+    }
+    if clicked {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("data_saver_asked", url)), true));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// How far a picture that just arrived has faded in (kept under `fade`): 1
@@ -1769,7 +1804,8 @@ fn media_fade_in(ui: &Ui, fade: egui::Id) -> f32 {
 
 /// What stands in for a picture that isn't here (or is fading in): its
 /// blurred preview, or a quiet grey box.
-fn media_stand_in(ctx: &egui::Context, rect: Rect, rounding: f32, placeholder: Option<&str>) -> egui::Shape {
+fn media_stand_in(ctx: &egui::Context, rect: Rect, rounding: impl Into<egui::Rounding>, placeholder: Option<&str>) -> egui::Shape {
+    let rounding = rounding.into();
     match placeholder.and_then(|p| thumb_texture(ctx, p)) {
         Some(texture) => {
             let mut shape = egui::epaint::RectShape::filled(rect, rounding, Color32::WHITE);

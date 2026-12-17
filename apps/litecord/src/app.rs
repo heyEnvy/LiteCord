@@ -585,6 +585,8 @@ pub struct LiteCord {
     device_theme_at: Option<Instant>,
     /// The RGB colour choice's place on the hue wheel (see `rgb.rs`).
     rgb: crate::rgb::Clock,
+    /// The colour theme choice the theme was last built with (see [`LiteCord::theme_color`]).
+    theme_color_in_use: Option<String>,
     /// The notification-area icon's picks (Open, About, Reset, Restart, Quit).
     tray: Option<std::sync::mpsc::Receiver<crate::tray::TrayAction>>,
     /// Whether the tray icon is actually on screen (a Linux panel can restart).
@@ -1004,6 +1006,7 @@ impl LiteCord {
             notified: None,
             device_theme_at: None,
             rgb: Default::default(),
+            theme_color_in_use: None,
             tray,
             tray_usable,
             window_hidden: false,
@@ -4025,6 +4028,7 @@ impl LiteCord {
     }
 
     pub fn apply_theme(&mut self) {
+        self.theme_color_in_use = self.theme_color().map(String::from);
         let base = if self.rencord.theme.base.is_empty() { "dark".to_string() } else { self.rencord.theme.base.clone() };
         let css = format!("{}\n{}", self.theme_css, self.rencord.theme.quick_css);
         // A theme made only for Discord's Midnight builds on its black: Onyx.
@@ -4045,7 +4049,8 @@ impl LiteCord {
                 // The Nitro colour theme: LiteCord's own pick (Settings → Appearance),
                 // else your account's (a Discord preset or your custom gradient).
                 let account_preset = self.client_theme.preset.and_then(crate::style::gradient_preset);
-                let preset = match self.prefs.appearance.theme_color.as_deref() {
+                let choice = self.theme_color().map(String::from);
+                let preset = match choice.as_deref() {
                     Some(c) => c.strip_prefix("preset:").and_then(|id| id.parse().ok()).and_then(crate::style::gradient_preset),
                     None => account_preset,
                 };
@@ -4054,10 +4059,10 @@ impl LiteCord {
                     // Light presets use Discord's light theme.
                     let base = if p.light { "light" } else { base.as_str() };
                     self.theme = Theme::preset(base).with_preset(p);
-                } else if self.prefs.appearance.theme_color.as_deref() == Some(crate::rgb::CHOICE) {
+                } else if choice.as_deref() == Some(crate::rgb::CHOICE) {
                     let phase = self.rgb.phase();
                     self.theme = self.theme.clone().with_turning_theme(&crate::rgb::gradient(phase), crate::rgb::accent(phase), crate::rgb::ANGLE, crate::rgb::BASE_MIX);
-                } else if self.prefs.appearance.theme_color.is_none() && !colors.is_empty() {
+                } else if choice.is_none() && !colors.is_empty() {
                     // (Without a base mix in the settings: 85, what Discord gives this theme.)
                     self.theme = self.theme.clone().with_client_theme(&colors, self.client_theme.angle, self.client_theme.base_mix.unwrap_or(85.0));
                 }
@@ -4094,10 +4099,16 @@ impl LiteCord {
         crate::style::use_theme_fonts(&self.ctx, &fonts);
     }
 
+    /// The Nitro colour theme choice in effect: the current server's own (Settings →
+    /// Appearance → Colour Themes), else LiteCord's. `None`: your Discord theme.
+    pub fn theme_color(&self) -> Option<&str> {
+        self.prefs.appearance.colour_theme_for(self.current_guild)
+    }
+
     /// The RGB colour choice's accent where the wheel is now, as
     /// Accessibility → Saturation shows it (None: RGB isn't picked).
     fn rgb_accent(&self) -> Option<egui::Color32> {
-        if self.prefs.appearance.theme_color.as_deref() != Some(crate::rgb::CHOICE) {
+        if self.theme_color() != Some(crate::rgb::CHOICE) {
             return None;
         }
         let c = crate::rgb::accent(self.rgb.phase());
@@ -4107,7 +4118,11 @@ impl LiteCord {
     /// Each frame with RGB picked: its colours move on (only while LiteCord
     /// is in front and on screen) and the theme is built again from them.
     fn rgb_tick(&mut self, ctx: &egui::Context) {
-        if self.prefs.appearance.theme_color.as_deref() != Some(crate::rgb::CHOICE) {
+        // Another server with a look of its own, or back from one.
+        if self.theme_color() != self.theme_color_in_use.as_deref() {
+            self.apply_theme();
+        }
+        if self.theme_color() != Some(crate::rgb::CHOICE) {
             return;
         }
         let (now, minimized) = ctx.input(|i| (i.time, i.viewport().minimized == Some(true)));
