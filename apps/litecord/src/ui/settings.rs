@@ -3822,6 +3822,7 @@ impl LiteCord {
                 self.voice_cue(crate::audio::Cue::Join);
             }
         }
+        self.sound_pack_rows(ui, t);
         if self.voice_ui.prefs.sounds {
             let mut seen: Vec<&str> = Vec::new();
             let mut flip: Option<(&'static str, bool)> = None;
@@ -3913,6 +3914,69 @@ impl LiteCord {
                 self.toast(crate::i18n::tr("Voice & Video settings were reset."), false);
             }
             ui.data_mut(|d| d.insert_temp(confirm_id, !sure));
+        }
+    }
+}
+
+impl crate::app::LiteCord {
+    /// Settings → Voice & Video → Sounds: which sound pack plays in place of Discord's call
+    /// sounds, and importing or removing one.
+    fn sound_pack_rows(&mut self, ui: &mut Ui, t: &Theme) {
+        let packs_id = egui::Id::new("settings_sound_packs");
+        let packs = ui.data(|d| d.get_temp::<Vec<String>>(packs_id)).unwrap_or_else(|| {
+            let found = crate::soundpack::list();
+            ui.data_mut(|d| d.insert_temp(packs_id, found.clone()));
+            found
+        });
+        let current = self.prefs.notifications.sound_pack.clone();
+        let mut pick: Option<Option<String>> = None;
+        side_row(ui, t, "Sound pack", "Your own sounds, such as a TeamSpeak 3 sound pack, in place of Discord's call sounds. LiteCord comes with no pack: bring your own.", false, 236.0, |ui| {
+            let w = ui.available_width().min(196.0);
+            let discord = crate::i18n::tr("Discord's sounds");
+            let shown = current.clone().unwrap_or_else(|| discord.to_string());
+            crate::ui::select::Select::from_id_salt("settings_sound_pack").width(w).selected_text(shown).show_ui(ui, |ui| {
+                if crate::ui::select::option(ui, current.is_none(), discord).clicked() && current.is_some() {
+                    pick = Some(None);
+                }
+                for name in &packs {
+                    let on = current.as_deref() == Some(name.as_str());
+                    if crate::ui::select::option(ui, on, name.as_str()).clicked() && !on {
+                        pick = Some(Some(name.clone()));
+                    }
+                }
+            });
+        });
+        let mut imported = None;
+        if button_row(ui, t, "Import a sound pack", "A .zip or a .ts3_soundpack file. Sounds it lacks stay Discord's.", "Choose File", ButtonKind::Secondary) {
+            imported = rfd::FileDialog::new().set_title(crate::i18n::tr("Import a sound pack")).add_filter(crate::i18n::tr("Sound packs"), &["zip", "ts3_soundpack"]).pick_file();
+        }
+        if button_row(ui, t, "Import a sound pack folder", "The pack's own folder, the one with the sound files in it.", "Choose Folder", ButtonKind::Secondary) {
+            imported = rfd::FileDialog::new().set_title(crate::i18n::tr("Import a sound pack folder")).pick_folder();
+        }
+        if let Some(path) = imported {
+            match crate::soundpack::import(&path) {
+                Ok(done) => {
+                    self.toast(&format!("{}: {} of {} sounds.", done.name, done.cues.len(), crate::audio::Cue::FILES.len()), false);
+                    ui.data_mut(|d| d.remove::<Vec<String>>(packs_id));
+                    pick = Some(Some(done.name));
+                }
+                Err(e) => self.toast(&e, true),
+            }
+        }
+        if let Some(pack) = current.as_deref() {
+            if button_row(ui, t, "Remove this sound pack", "Deletes the imported copy and goes back to Discord's sounds.", "Remove", ButtonKind::Critical) {
+                crate::soundpack::remove(pack);
+                ui.data_mut(|d| d.remove::<Vec<String>>(packs_id));
+                pick = Some(None);
+            }
+        }
+        if let Some(pack) = pick {
+            self.audio.use_pack(pack.as_deref());
+            self.prefs.notifications.sound_pack = pack;
+            self.save_prefs();
+            if self.prefs.sounds_allowed() {
+                self.audio.cue(crate::audio::Cue::Join, self.cue_volume());
+            }
         }
     }
 }

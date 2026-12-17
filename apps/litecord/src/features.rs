@@ -755,6 +755,8 @@ pub struct NotificationPrefs {
     pub media_volume: f32,
     /// Call sounds switched off one by one (Discord's names: "mute", "user_join"…).
     pub muted_cues: Vec<String>,
+    /// The imported sound pack played in place of Discord's call sounds (`None`: Discord's).
+    pub sound_pack: Option<String>,
 }
 
 impl Default for NotificationPrefs {
@@ -770,6 +772,7 @@ impl Default for NotificationPrefs {
             notification_volume: 100.0,
             media_volume: 1.0,
             muted_cues: Vec::new(),
+            sound_pack: None,
         }
     }
 }

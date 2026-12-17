@@ -2153,6 +2153,9 @@ impl LiteCord {
                 for url in self.audio.load_cues() {
                     self.backend.send(Command::FetchBytes(url));
                 }
+                if self.audio.pack_name() != self.prefs.notifications.sound_pack.as_deref() {
+                    self.audio.use_pack(self.prefs.notifications.sound_pack.as_deref());
+                }
                 // Calls don't survive a new session; Discord announces the live ones again.
                 self.calls.clear();
                 // Nor do the archived threads loaded (as in Discord web).

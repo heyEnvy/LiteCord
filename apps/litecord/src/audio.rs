@@ -19,6 +19,11 @@ pub fn is_audio(filename: &str, content_type: Option<&str>) -> bool {
 /// Decode audio bytes. Symphonia can't always sniff a bare MP3 (no ID3 tag, which
 /// is how Discord serves soundboard sounds), so retry with format hints.
 /// always pass byte length + seekable so duration + seeking work on MP3s
+/// Whether `bytes` is a sound the player can play.
+pub fn decodes(bytes: &Arc<[u8]>) -> bool {
+    decode(bytes.clone()).is_ok()
+}
+
 fn decode(bytes: Arc<[u8]>) -> Result<Decoder<Cursor<Arc<[u8]>>>, String> {
     if bytes.is_empty() {
         return Err("empty audio file".into());
@@ -179,6 +184,10 @@ pub struct AudioPlayer {
     /// Discord's own sounds by their name in Discord's client ("user_join"…),
     /// downloaded from Discord once and kept in the cache folder.
     cue_sounds: HashMap<&'static str, Arc<[u8]>>,
+    /// The sounds of the chosen sound pack (see `soundpack.rs`), played in place of Discord's,
+    /// and the pack's name.
+    pack: HashMap<Cue, Arc<[u8]>>,
+    pack_name: Option<String>,
     /// The looping call sound (outgoing "calling" or incoming "ringing").
     ring: Option<(Cue, Sink)>,
 }
@@ -507,6 +516,22 @@ impl AudioPlayer {
         }
     }
 
+    /// Plays the sounds of the pack `name` (`None`: Discord's) from now on.
+    pub fn use_pack(&mut self, name: Option<&str>) {
+        self.pack = name.map(crate::soundpack::load).unwrap_or_default();
+        self.pack_name = name.map(String::from);
+    }
+
+    /// The pack in use, so it is read from disk only when it changes.
+    pub fn pack_name(&self) -> Option<&str> {
+        self.pack_name.as_deref()
+    }
+
+    /// The file `cue` plays: the pack's, else Discord's (once downloaded).
+    fn cue_bytes(&self, cue: Cue) -> Option<Arc<[u8]>> {
+        self.pack.get(&cue).or_else(|| self.cue_sounds.get(cue.asset().0)).cloned()
+    }
+
     /// Load Discord's cached sounds; returns the URLs of those still to download.
     pub fn load_cues(&mut self) -> Vec<String> {
         let mut missing = Vec::new();
@@ -565,7 +590,7 @@ impl AudioPlayer {
         if volume <= 0.0 {
             return;
         }
-        let Some(decoder) = self.cue_sounds.get(cue.asset().0).cloned().and_then(|bytes| decode(bytes).ok()) else { return };
+        let Some(decoder) = self.cue_bytes(cue).and_then(|bytes| decode(bytes).ok()) else { return };
         let Some(output) = self.open_output() else { return };
         let sink = Sink::connect_new(output.mixer());
         sink.set_volume(cue.gain(volume));
@@ -588,7 +613,7 @@ impl AudioPlayer {
             sink.stop();
         }
         let Some(cue) = cue else { return };
-        let Some(decoder) = self.cue_sounds.get(cue.asset().0).cloned().and_then(|bytes| decode(bytes).ok()) else { return };
+        let Some(decoder) = self.cue_bytes(cue).and_then(|bytes| decode(bytes).ok()) else { return };
         let Some(output) = self.open_output() else { return };
         let sink = Sink::connect_new(output.mixer());
         sink.set_volume(cue.gain(volume));

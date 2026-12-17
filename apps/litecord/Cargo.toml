@@ -55,6 +55,8 @@ bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 # Animation frames kept compressed (each one as its change from the last).
 lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
 rfd = "0.15"
+# Reads sound packs (a .zip, or TeamSpeak's .ts3_soundpack): the deflate method they use, nothing else.
+zip = { version = "2", default-features = false, features = ["deflate"] }
 url = "2"
 wry = "=0.57.0"
 rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all"] }
