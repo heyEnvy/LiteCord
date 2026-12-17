@@ -689,6 +689,8 @@ pub struct LiteCord {
     /// runs while it is off or LiteCord isn't in a call.
     #[cfg(windows)]
     pub overlay: crate::overlay::Overlay,
+    /// Pop-out always-on-top voice mini-window (closed when not in a call).
+    pub voice_mini_open: bool,
     /// Which heavy things are open, to hand back what each took once it
     /// closes (see `decompress`).
     decompress: crate::decompress::Tracker,
@@ -1020,6 +1022,7 @@ impl LiteCord {
             window_place,
             #[cfg(windows)]
             overlay: Default::default(),
+            voice_mini_open: false,
             decompress: Default::default(),
             server_settings_shown: false,
             updater: crate::updater::Updater::start(&cc.egui_ctx),
@@ -5034,6 +5037,9 @@ impl LiteCord {
 
 impl eframe::App for LiteCord {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if raw.viewport_id != egui::ViewportId::ROOT {
+            return;
+        }
         // Minimized or in the tray, the window is a 160 x 28 sliver: lay out
         // at the size it had instead, so nothing gets squeezed (or dropped
         // and loaded again when it comes back).
@@ -5237,6 +5243,7 @@ impl eframe::App for LiteCord {
         self.streams_tick();
         #[cfg(windows)]
         self.overlay_tick(ctx);
+        self.voice_mini_window_ui(ctx);
         // An AutoMod alert's "Remove Restrictions" finished.
         match self.api_take("automod_clear_raid") {
             Some(Ok(_)) => self.toast(crate::i18n::tr("Restrictions removed."), false),

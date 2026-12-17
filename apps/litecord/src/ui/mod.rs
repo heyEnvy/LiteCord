@@ -1110,6 +1110,8 @@ pub static DATA_SAVER: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 pub static PROFILE_THEMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// Appearance → avatars as rounded squares.
 pub static SQUARE_AVATARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Appearance → hide circular avatar decorations everywhere.
+pub static HIDE_AVATAR_DECORATIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The corner radius of an avatar `size` wide grown by `grow` (a ring or
 /// cut-out around it): round, or a rounded square with square avatars on.
@@ -1377,6 +1379,9 @@ pub fn avatar_uri(user: &discord::model::User, size: u32, playing: bool) -> Stri
 /// A user's avatar decoration (frame): Discord's animated PNG while `playing`
 /// (played by the animation player), the still otherwise or while it loads.
 pub fn decoration_uri(user: &discord::model::User, playing: bool) -> Option<String> {
+    if HIDE_AVATAR_DECORATIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
     let d = user.avatar_decoration_data.as_ref().filter(|d| !d.asset.is_empty())?;
     let still = format!("https://cdn.discordapp.com/avatar-decoration-presets/{}.png?size=96&passthrough=false", d.asset);
     if playing && animating() && d.asset.starts_with("a_") {
@@ -3194,5 +3199,16 @@ mod group_dm_icon_tests {
         assert_eq!(super::group_dm_icon(&ctx, &group, 64), "bytes://group-dm-3.png", "an empty hash is no picture");
         group.icon = Some("abc".into());
         assert_eq!(super::group_dm_icon(&ctx, &group, 64), format!("https://cdn.discordapp.com/channel-icons/{}/abc.png?size=64", 3u64 << 22));
+    }
+
+    #[test]
+    fn hide_avatar_decorations_suppresses_decoration_uri() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let user: discord::model::User = serde_json::from_str(r#"{"id":"1","username":"a","avatar_decoration_data":{"asset":"v2_test"}}"#).unwrap();
+        super::HIDE_AVATAR_DECORATIONS.store(false, Relaxed);
+        assert!(super::decoration_uri(&user, false).is_some());
+        super::HIDE_AVATAR_DECORATIONS.store(true, Relaxed);
+        assert!(super::decoration_uri(&user, false).is_none());
+        super::HIDE_AVATAR_DECORATIONS.store(false, Relaxed);
     }
 }

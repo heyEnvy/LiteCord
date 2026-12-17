@@ -2500,14 +2500,24 @@ impl LiteCord {
             self.prefs.appearance.square_avatars = v;
             self.save_prefs();
         }
+        if let Some(v) = toggle_row(ui, t, "Hide avatar decorations", "Hide circular Nitro avatar frames everywhere.", self.prefs.appearance.hide_avatar_decorations) {
+            self.prefs.appearance.hide_avatar_decorations = v;
+            self.save_prefs();
+        }
         subheading(ui, t, "Zoom Level");
         note(ui, t, "Make everything in LiteCord bigger or smaller.");
-        let mut zoom = ui.ctx().zoom_factor() * 100.0;
+        let drag_id = egui::Id::new("zoom_slider_drag");
+        let mut zoom = ui.data(|d| d.get_temp::<f32>(drag_id)).unwrap_or_else(|| ui.ctx().zoom_factor() * 100.0);
         let r = ui.add(Slider::new(&mut zoom, 50.0..=200.0).clamping(egui::SliderClamping::Edits).step_by(10.0).suffix("%"));
-        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+        if r.dragged() {
+            ui.data_mut(|d| d.insert_temp(drag_id, zoom));
+        } else if r.drag_stopped() || r.changed() {
+            ui.data_mut(|d| d.remove_temp::<f32>(drag_id));
             self.prefs.window.zoom = (zoom / 100.0).clamp(0.5, 2.0);
             crate::features::apply_zoom(ui.ctx(), self.prefs.window.zoom);
             self.save_prefs();
+        } else {
+            ui.data_mut(|d| d.remove_temp::<f32>(drag_id));
         }
         ui.add_space(12.0);
         note(ui, t, "Custom themes and QuickCSS are under LiteCord → Themes.");
@@ -3838,6 +3848,17 @@ impl LiteCord {
         if ptt {
             ui.add_space(8.0);
             self.ptt_shortcut_row(ui, t);
+        }
+        ui.add_space(12.0);
+        if let Some(on) = toggle_row(
+            ui,
+            t,
+            "Auto-open voice mini-window",
+            "Pop out the compact always-on-top call window automatically when you join a voice call.",
+            self.voice_ui.prefs.mini_window_auto_open,
+        ) {
+            self.voice_ui.prefs.mini_window_auto_open = on;
+            self.voice_ui.changed();
         }
         ui.add_space(12.0);
 

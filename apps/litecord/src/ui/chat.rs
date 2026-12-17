@@ -4767,10 +4767,10 @@ impl LiteCord {
         if focused && !listing {
             self.mention_keys(ui, ch);
         }
-        // Shift + Enter is a new line (egui's `consume_key` ignores an extra
-        // Shift, so it has to be ruled out here).
+        // Shift + Enter is a new line; Ctrl/Cmd + Enter still sends (holding
+        // Ctrl while pasting and pressing Enter, as in Discord).
         let ime = ime_holds_enter(ui.ctx());
-        let send = focused && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter)) && !ime;
+        let send = focused && ui.input_mut(consume_send_enter) && !ime;
         // Appearance → Chat Box → "Show send message button".
         let mut send_clicked = false;
         // (With the right-click menu open, Escape just closes the menu.)
@@ -5889,6 +5889,12 @@ impl LiteCord {
     }
 }
 
+/// Enter sends unless Shift is held; Ctrl/Cmd + Enter also sends so holding
+/// Ctrl while pasting and pressing Enter works like Discord.
+fn consume_send_enter(i: &mut egui::InputState) -> bool {
+    !i.modifiers.shift && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::COMMAND, Key::Enter))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -5980,5 +5986,26 @@ mod tests {
             }
         }
         assert!((60.0..300.0).contains(&offset), "offset after jumping: {offset}");
+    }
+
+    #[test]
+    fn ctrl_enter_sends_while_shift_enter_does_not() {
+        let send_for = |modifiers: Modifiers| {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                modifiers,
+                events: vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers }],
+                ..Default::default()
+            };
+            let mut sent = false;
+            let _ = ctx.run(input, |ctx| {
+                sent = ctx.input_mut(super::consume_send_enter);
+            });
+            sent
+        };
+        assert!(send_for(Modifiers::NONE));
+        assert!(send_for(Modifiers::COMMAND));
+        assert!(!send_for(Modifiers::SHIFT));
+        assert!(!send_for(Modifiers::COMMAND | Modifiers::SHIFT));
     }
 }

@@ -72,7 +72,9 @@ pub struct ModState {
 }
 
 struct Menu {
-    guild: Id,
+    guild: Option<Id>,
+    /// Group DM channel when `guild` is `None`.
+    channel: Option<Id>,
     user: User,
     pos: Pos2,
     /// Frame it opened (the opening click doesn't close it).
@@ -411,7 +413,14 @@ impl LiteCord {
         }
         self.context_menu = None;
         self.voice_ui.menu = None;
-        self.moderation.menu = Some(Menu { guild, user, pos, opened: self.ctx.cumulative_pass_nr(), sub: None });
+        self.moderation.menu = Some(Menu { guild: Some(guild), channel: None, user, pos, opened: self.ctx.cumulative_pass_nr(), sub: None });
+    }
+
+    /// Open the member menu for `user` in a group DM (`channel`) at `pos`.
+    pub fn open_group_member_menu(&mut self, channel: Id, user: User, pos: Pos2) {
+        self.context_menu = None;
+        self.voice_ui.menu = None;
+        self.moderation.menu = Some(Menu { guild: None, channel: Some(channel), user, pos, opened: self.ctx.cumulative_pass_nr(), sub: None });
     }
 
     /// Chat: a right-click on a server message's author (avatar or name)
@@ -636,30 +645,40 @@ impl LiteCord {
 
     fn member_menu_ui(&mut self, ctx: &egui::Context) {
         let Some(menu) = self.moderation.menu.as_ref() else { return };
-        let (g, user, pos, opened, open_sub) = (menu.guild, menu.user.clone(), menu.pos, menu.opened, menu.sub);
-        if !self.store.guilds.contains_key(&g) {
-            self.moderation.menu = None;
-            return;
+        let (guild, channel, user, pos, opened, open_sub) = (menu.guild, menu.channel, menu.user.clone(), menu.pos, menu.opened, menu.sub);
+        if let Some(g) = guild {
+            if !self.store.guilds.contains_key(&g) {
+                self.moderation.menu = None;
+                return;
+            }
+        } else if let Some(ch) = channel {
+            if !self.store.channels.contains_key(&ch) {
+                self.moderation.menu = None;
+                return;
+            }
         }
         let t = self.theme.clone();
         let uid = user.id;
         let me = self.store.me_id();
         let is_me = me == Some(uid);
-        let perms = self.store.guild_perms(g);
+        let perms = guild.map_or(0, |g| self.store.guild_perms(g));
         let has = |p: u64| perms & p != 0;
-        let outranks = self.mod_outranks(g, uid);
+        let outranks = guild.is_some_and(|g| self.mod_outranks(g, uid));
         // Discord's "Kick {user}" / "Ban {user}" rows name the username.
         let name = user.username.clone();
-        let timed_out = self.moderation.timeouts.get(&(g, uid)).is_some_and(|until| *until > now_unix());
+        let timed_out = guild.is_some_and(|g| self.moderation.timeouts.get(&(g, uid)).is_some_and(|until| *until > now_unix()));
         let blocked = self.store.relationships.get(&uid).is_some_and(|r| r.kind == 2);
         let nickname_row = self.friend_nickname_row(uid);
-        let can_nick = if is_me { has(permissions::CHANGE_NICKNAME) || has(MANAGE_NICKNAMES) } else { has(MANAGE_NICKNAMES) && outranks };
-        let can_timeout = has(MODERATE_MEMBERS) && outranks && !self.mod_is_admin(g, uid);
+        let can_nick = guild.is_some() && if is_me { has(permissions::CHANGE_NICKNAME) || has(MANAGE_NICKNAMES) } else { has(MANAGE_NICKNAMES) && outranks };
+        let can_timeout = guild.is_some_and(|g| has(MODERATE_MEMBERS) && outranks && !self.mod_is_admin(g, uid));
         // Voice: moderator rows while they're in one of this server's
         // channels; volume and local mute while they're in your call.
-        let their_voice = self.mod_voice_channel(g, uid);
+        let their_voice = guild.and_then(|g| self.mod_voice_channel(g, uid));
         let my_call = self.voice.as_ref().filter(|v| v.connected).map(|v| v.channel);
-        let in_my_call = their_voice.is_some() && their_voice == my_call;
+        let in_my_call = match guild {
+            Some(_) => their_voice.is_some() && their_voice == my_call,
+            None => channel.is_some() && channel == my_call && channel.is_some_and(|ch| self.store.voice.get(&ch).is_some_and(|u| u.contains(&uid))),
+        };
         let flags = their_voice.map(|ch| self.store.voice_flags_in(ch, uid)).unwrap_or_default();
         let volume = self.voice_ui.user_volume(uid);
         let stream_volume = self.watched_stream_volume(uid);
@@ -668,11 +687,11 @@ impl LiteCord {
         let video_disabled = self.voice_ui.video_disabled(uid);
         let move_rows: Vec<(Id, String)> = their_voice.map(|from| move_targets(&self.store, from)).unwrap_or_default().into_iter().map(|c| (c, self.store.channel_name(c))).collect();
         let deaf = self.self_deaf;
-        let gs = &self.store.guilds[&g];
-        let has_roles = gs.guild.roles.iter().any(|r| r.id != g);
+        let has_roles = guild.is_some_and(|g| self.store.guilds[&g].guild.roles.iter().any(|r| r.id != g));
         // The Roles submenu: every role but @everyone, highest first; the ones
         // you can't hand out (managed, or not below your top role) greyed.
-        let role_rows: Vec<(Id, String, u32, bool, bool)> = if open_sub.is_some_and(|(s, _)| s == Sub::Roles) {
+        let role_rows: Vec<(Id, String, u32, bool, bool)> = if let (Some(g), true) = (guild, open_sub.is_some_and(|(s, _)| s == Sub::Roles)) {
+            let gs = &self.store.guilds[&g];
             let mine = self.store.members.get(&(g, uid)).map(|m| m.roles.as_slice()).unwrap_or(&[]);
             let top = self.store.my_top_role(g);
             let mut v: Vec<_> = gs.guild.roles.iter().filter(|r| r.id != g).collect();
@@ -838,7 +857,7 @@ impl LiteCord {
             self.moderation.menu = None;
         }
         if let Some(p) = pick {
-            self.mod_pick(p, g, user, pos);
+            self.mod_pick(p, guild, user, pos);
         }
     }
 
@@ -863,11 +882,11 @@ impl LiteCord {
     }
 
     /// Carry out a menu row.
-    fn mod_pick(&mut self, pick: Pick, g: Id, user: User, pos: Pos2) {
+    fn mod_pick(&mut self, pick: Pick, guild: Option<Id>, user: User, pos: Pos2) {
         let uid = user.id;
-        let member = format!("/guilds/{g}/members/{uid}");
+        let member = |g: Id| format!("/guilds/{g}/members/{uid}");
         match pick {
-            Pick::Profile => self.open_profile(user, Some(g), pos),
+            Pick::Profile => self.open_profile(user, guild, pos),
             Pick::Mention => {
                 // Into the chat you're looking at, like the voice menu's.
                 if let Some(ch) = self.current_channel {
@@ -881,7 +900,7 @@ impl LiteCord {
             }
             Pick::Message => self.open_dm_with(uid, String::new()),
             // The full profile holds the note ("Only visible to you").
-            Pick::AddNote => self.open_full_profile(user, Some(g)),
+            Pick::AddNote => self.open_full_profile(user, guild),
             Pick::FriendNickname => self.open_friend_nickname(uid),
             Pick::Volume(v, done) => self.set_user_volume(uid, v, done),
             Pick::StreamVolume(v, done) => self.set_watch_volume(uid, v / 100.0, done),
@@ -889,17 +908,21 @@ impl LiteCord {
             Pick::SoundboardMute => self.toggle_soundboard_mute(uid),
             Pick::DisableVideo => self.toggle_user_video(uid),
             Pick::MoveTo(to) => {
-                if let Some(from) = self.mod_voice_channel(g, uid) {
-                    self.move_member(g, uid, from, to);
+                if let Some(g) = guild {
+                    if let Some(from) = self.mod_voice_channel(g, uid) {
+                        self.move_member(g, uid, from, to);
+                    }
                 }
             }
             Pick::SelfDeafen => self.toggle_self_deaf(),
             Pick::Nickname => {
+                let Some(g) = guild else { return };
                 let nick = self.store.members.get(&(g, uid)).and_then(|m| m.nick.clone()).unwrap_or_default();
                 self.moderation.dialog = Some(Dialog::Nickname { guild: g, user, nick });
             }
             Pick::Block(on) => self.set_blocked(uid, on),
             Pick::Role(role, add) => {
+                let Some(g) = guild else { return };
                 // Shown at once; put back if Discord says no. (Only on a member
                 // LiteCord has: a made-up one with just this role would hide
                 // their nick and other roles until Discord sends them.)
@@ -910,25 +933,47 @@ impl LiteCord {
                     }
                 }
                 let method = if add { Method::PUT } else { Method::DELETE };
-                self.mod_send(Op::Role { guild: g, user: uid, role, add }, method, format!("{member}/roles/{role}"), None, "");
+                self.mod_send(Op::Role { guild: g, user: uid, role, add }, method, format!("{}/roles/{role}", member(g)), None, "");
             }
-            Pick::ServerMute(on) => self.mod_send(Op::Quiet("change their server mute"), Method::PATCH, member, Some(json!({ "mute": on })), ""),
-            Pick::ServerDeaf(on) => self.mod_send(Op::Quiet("change their server deafen"), Method::PATCH, member, Some(json!({ "deaf": on })), ""),
+            Pick::ServerMute(on) => {
+                if let Some(g) = guild {
+                    self.mod_send(Op::Quiet("change their server mute"), Method::PATCH, member(g), Some(json!({ "mute": on })), "");
+                }
+            }
+            Pick::ServerDeaf(on) => {
+                if let Some(g) = guild {
+                    self.mod_send(Op::Quiet("change their server deafen"), Method::PATCH, member(g), Some(json!({ "deaf": on })), "");
+                }
+            }
             Pick::Disconnect => {
                 if Some(uid) == self.store.me_id() {
                     self.leave_voice();
-                } else {
-                    self.mod_send(Op::Quiet("disconnect them"), Method::PATCH, member, Some(json!({ "channel_id": null })), "");
+                } else if let Some(g) = guild {
+                    self.mod_send(Op::Quiet("disconnect them"), Method::PATCH, member(g), Some(json!({ "channel_id": null })), "");
                 }
             }
-            Pick::Timeout => self.moderation.dialog = Some(Dialog::Timeout { guild: g, user, secs: 60, reason: String::new() }),
-            Pick::RemoveTimeout => {
-                let name = user.display_name().to_string();
-                let op = Op::Timeout { guild: g, user: uid, until: None, name };
-                self.mod_send(op, Method::PATCH, member, Some(json!({ "communication_disabled_until": null })), "");
+            Pick::Timeout => {
+                if let Some(g) = guild {
+                    self.moderation.dialog = Some(Dialog::Timeout { guild: g, user, secs: 60, reason: String::new() });
+                }
             }
-            Pick::Kick => self.moderation.dialog = Some(Dialog::Kick { guild: g, user, reason: String::new() }),
-            Pick::Ban => self.moderation.dialog = Some(Dialog::Ban { guild: g, user, reason: None, other: String::new(), history: 3600, history_open: false, error: false }),
+            Pick::RemoveTimeout => {
+                if let Some(g) = guild {
+                    let name = user.display_name().to_string();
+                    let op = Op::Timeout { guild: g, user: uid, until: None, name };
+                    self.mod_send(op, Method::PATCH, member(g), Some(json!({ "communication_disabled_until": null })), "");
+                }
+            }
+            Pick::Kick => {
+                if let Some(g) = guild {
+                    self.moderation.dialog = Some(Dialog::Kick { guild: g, user, reason: String::new() });
+                }
+            }
+            Pick::Ban => {
+                if let Some(g) = guild {
+                    self.moderation.dialog = Some(Dialog::Ban { guild: g, user, reason: None, other: String::new(), history: 3600, history_open: false, error: false });
+                }
+            }
             Pick::CopyId => self.ctx.copy_text(uid.to_string()),
         }
     }

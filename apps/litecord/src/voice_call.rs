@@ -108,6 +108,17 @@ fn own_voice_state(guild: Option<Id>, channel: Id, answered: bool, my_session: O
     }
 }
 
+/// Same-guild channel switches reuse the existing voice server when Discord
+/// doesn't send a new VOICE_SERVER_UPDATE (same RTC region).
+fn reusable_server(prev: Option<&VoiceSession>, guild: Option<Id>) -> Option<(String, String)> {
+    let prev = prev?;
+    if guild.is_some() && prev.guild == guild && prev.rejoin.is_none() {
+        prev.server.clone()
+    } else {
+        None
+    }
+}
+
 /// A DM / group DM call as Discord announced it (CALL_CREATE / CALL_UPDATE).
 pub struct DmCall {
     /// Who is still being rung.
@@ -329,6 +340,12 @@ pub struct VoicePrefs {
     pub overlay_lock_mods: u32,
     /// Where the overlay was put (screen pixels); `None`: the top left of the main screen.
     pub overlay_pos: Option<(i32, i32)>,
+    /// Pop out the always-on-top voice mini-window automatically when joining a call.
+    pub mini_window_auto_open: bool,
+    /// Show only currently speaking members in the voice mini-window.
+    pub mini_window_only_speaking: bool,
+    /// Last saved screen position (points) of the voice mini-window.
+    pub mini_window_pos: Option<(f32, f32)>,
 }
 
 impl Default for VoicePrefs {
@@ -387,6 +404,9 @@ impl Default for VoicePrefs {
             overlay_lock_key: 0xc0,
             overlay_lock_mods: 4,
             overlay_pos: None,
+            mini_window_auto_open: false,
+            mini_window_only_speaking: false,
+            mini_window_pos: None,
         }
     }
 }
@@ -1103,6 +1123,7 @@ impl LiteCord {
             self.toast(crate::i18n::tr(why), true);
             return;
         }
+        let reused_server = reusable_server(self.voice.as_ref(), guild);
         if self.voice.is_some() {
             // Streams belong to the channel you're leaving.
             self.end_streams();
@@ -1118,7 +1139,7 @@ impl LiteCord {
             leave_pending: false,
             up_since: None,
             session_id: None,
-            server: None,
+            server: reused_server,
             started: false,
             connected: false,
             dropped: false,
@@ -1142,6 +1163,9 @@ impl LiteCord {
             self.backend.send(Command::VoiceUserVolume { user: Id(user), volume: self.voice_ui.playback_gain(Id(user)) });
         }
         log::info!("voice: joining channel {channel} (mute {} deaf {})", self.self_mute, self.self_deaf);
+        if self.voice_ui.prefs.mini_window_auto_open {
+            self.voice_mini_open = true;
+        }
         self.backend.send(Command::VoiceState { guild, channel: Some(channel), mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
     }
 
@@ -1755,10 +1779,10 @@ impl LiteCord {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         // Discord's row of call buttons under it: camera, Share Your Screen and the
-        // Soundboard (Activities aren't in LiteCord, so they aren't shown).
+        // Soundboard and voice mini-window (Activities aren't in LiteCord, so they aren't shown).
         ui.add_space(7.0);
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-        let w = (row.width() - 16.0) / 3.0;
+        let w = (row.width() - 24.0) / 4.0;
         let cam = Rect::from_min_size(row.min, vec2(w, 32.0));
         let cr = ui.interact(cam, egui::Id::new("voice_panel_camera"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let cam_on = self.camera.on.is_some();
@@ -1804,6 +1828,16 @@ impl LiteCord {
         self.soundboard_anchor(sb);
         if br.on_hover_text(crate::i18n::tr("Open Soundboard")).clicked() {
             self.toggle_soundboard(sb);
+        }
+        let mini = Rect::from_min_size(pos2(sb.right() + 8.0, row.top()), vec2(w, 32.0));
+        let mr = ui.interact(mini, egui::Id::new("voice_panel_mini_window"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let mini_tip = crate::i18n::tr(if self.voice_mini_open { "Close voice mini-window" } else { "Pop out voice mini-window" });
+        crate::ui::a11y(&mr, egui::WidgetType::Button, mini_tip);
+        ui.painter().rect_filled(mini, 8.0, crate::ui::soundboard::button_fill(self.voice_mini_open, mr.hovered(), t));
+        ui.painter().rect_stroke(mini, 8.0, Stroke::new(1.0_f32, rgba(151, 151, 159, 10)));
+        ui.painter().text(mini.center(), Align2::CENTER_CENTER, crate::style::icon::OPEN_EXTERNAL, icon_font(16.0), t.header_primary);
+        if mr.on_hover_text(mini_tip).clicked() {
+            self.voice_mini_open = !self.voice_mini_open;
         }
         if share_clicked {
             // Watching streams: Discord's menu with "Stop Watching — name" for each.
@@ -1896,6 +1930,272 @@ impl LiteCord {
             }
         }
     }
+
+    /// Compact always-on-top pop-out window showing who is in the call / speaking,
+    /// with Mute, Deafen, and Disconnect buttons. Destroyed immediately when closed
+    /// or outside a call so it costs zero RAM/CPU when not in use.
+    pub fn voice_mini_window_ui(&mut self, ctx: &egui::Context) {
+        let Some(v) = self.voice.as_ref() else {
+            self.voice_mini_open = false;
+            return;
+        };
+        if !self.voice_mini_open {
+            return;
+        }
+        let channel = v.channel;
+        let guild = v.guild;
+        let connected = v.connected;
+        let only_speaking = self.voice_ui.prefs.mini_window_only_speaking;
+        let me = self.store.me_id();
+        let channel_users = self.store.voice.get(&channel).map(Vec::as_slice).unwrap_or(&[]);
+        let member_ids = select_mini_members(me, channel_users, &v.speaking, only_speaking);
+        let channel_name = self
+            .store
+            .channels
+            .get(&channel)
+            .and_then(|c| c.name.as_deref())
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::i18n::tr("Voice").into());
+        let members: Vec<(Id, String, Option<String>, bool, bool, bool)> = member_ids
+            .into_iter()
+            .map(|uid| {
+                let is_me = Some(uid) == me;
+                let user = if is_me { self.store.me.as_ref() } else { self.store.users.get(&uid) };
+                let name = self
+                    .store
+                    .nick_in(guild, Some(channel), uid)
+                    .or_else(|| user.map(|u| u.display_name().to_string()))
+                    .unwrap_or_else(|| uid.0.to_string());
+                let avatar = user.and_then(|u| u.avatar_url(64));
+                let speaking = self.is_speaking(uid);
+                let (muted, deafened) = if is_me {
+                    (self.self_mute || self.self_deaf, self.self_deaf)
+                } else {
+                    let f = self.store.voice_flags_in(channel, uid);
+                    (f.muted || f.deafened, f.deafened)
+                };
+                (uid, name, avatar, speaking, muted, deafened)
+            })
+            .collect();
+
+        let t = self.theme.clone();
+        let self_mute = self.self_mute || self.self_deaf;
+        let self_deaf = self.self_deaf;
+        let saved_pos = self.voice_ui.prefs.mini_window_pos;
+        let visible_rows = members.len().clamp(1, 8) as f32;
+        let height = 16.0 + 26.0 + 6.0 + visible_rows * 28.0 + 8.0 + 32.0;
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title("LiteCord Voice")
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_inner_size(vec2(244.0, height));
+        if let Some((x, y)) = saved_pos.filter(|(x, y)| x.is_finite() && y.is_finite()) {
+            builder = builder.with_position(pos2(x, y));
+        }
+
+        let mut close = false;
+        let mut toggle_filter = false;
+        let mut toggle_mute = false;
+        let mut toggle_deaf = false;
+        let mut disconnect = false;
+        let mut new_pos: Option<(f32, f32)> = None;
+
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("voice_mini_window"), builder, |vctx, _class| {
+            if vctx.input(|i| i.viewport().close_requested()) {
+                close = true;
+            }
+            if let Some(inner) = vctx.input(|i| i.viewport().inner_rect) {
+                if (inner.height() - height).abs() >= 2.0 {
+                    vctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(244.0, height)));
+                }
+            }
+            if !vctx.input(|i| i.pointer.any_down()) {
+                if let Some(outer) = vctx.input(|i| i.viewport().outer_rect) {
+                    let pos = (outer.min.x.round(), outer.min.y.round());
+                    if saved_pos.is_none_or(|(sx, sy)| (sx - pos.0).abs() >= 1.0 || (sy - pos.1).abs() >= 1.0) {
+                        new_pos = Some(pos);
+                    }
+                }
+            }
+            egui::CentralPanel::default()
+                .frame(Frame::none().fill(t.bg_floating).stroke(Stroke::new(1.0_f32, t.border_subtle)).inner_margin(Margin::same(8.0)))
+                .show(vctx, |ui| {
+                    // Draggable header: status dot + channel name + filter & close buttons.
+                    let (hdr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+                    let close_rect = Rect::from_center_size(pos2(hdr.right() - 12.0, hdr.center().y), vec2(22.0, 22.0));
+                    let filter_rect = Rect::from_center_size(pos2(close_rect.left() - 15.0, hdr.center().y), vec2(22.0, 22.0));
+                    let drag_rect = Rect::from_min_max(hdr.min, pos2(filter_rect.left() - 4.0, hdr.max.y));
+                    let drag = ui.interact(drag_rect, egui::Id::new("mini_voice_drag"), Sense::drag());
+                    if drag.drag_started() {
+                        vctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    let dot_color = if connected { VOICE_GREEN } else { VOICE_YELLOW };
+                    ui.painter().circle_filled(pos2(hdr.left() + 6.0, hdr.center().y), 4.0, dot_color);
+                    let title_rect = Rect::from_min_max(pos2(hdr.left() + 16.0, hdr.top()), pos2(drag_rect.right(), hdr.bottom()));
+                    ui.painter_at(title_rect).text(
+                        pos2(title_rect.left(), title_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        &channel_name,
+                        bold_font(13.0),
+                        t.header_primary,
+                    );
+
+                    let fr = ui.interact(filter_rect, egui::Id::new("mini_voice_filter"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if fr.hovered() || only_speaking {
+                        ui.painter().rect_filled(filter_rect, 4.0, t.bg_hover);
+                    }
+                    let filter_icon = if only_speaking { crate::style::icon::VOICE } else { crate::style::icon::PEOPLE };
+                    let filter_tip = crate::i18n::tr(if only_speaking { "Showing speaking only (click for all)" } else { "Showing all in call (click for speaking only)" });
+                    crate::ui::a11y(&fr, egui::WidgetType::Button, filter_tip);
+                    ui.painter().text(
+                        filter_rect.center(),
+                        Align2::CENTER_CENTER,
+                        filter_icon,
+                        icon_font(13.0),
+                        if only_speaking || fr.hovered() { t.header_primary } else { t.interactive_normal },
+                    );
+                    if fr.on_hover_text(filter_tip).clicked() {
+                        toggle_filter = true;
+                    }
+
+                    let cr = ui.interact(close_rect, egui::Id::new("mini_voice_close"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if cr.hovered() {
+                        ui.painter().rect_filled(close_rect, 4.0, t.bg_hover);
+                    }
+                    crate::ui::a11y(&cr, egui::WidgetType::Button, crate::i18n::tr("Close"));
+                    ui.painter().text(
+                        close_rect.center(),
+                        Align2::CENTER_CENTER,
+                        crate::style::icon::CLOSE,
+                        icon_font(12.0),
+                        if cr.hovered() { t.header_primary } else { t.interactive_normal },
+                    );
+                    if cr.on_hover_text(crate::i18n::tr("Close")).clicked() {
+                        close = true;
+                    }
+
+                    ui.add_space(6.0);
+                    let list_h = visible_rows * 28.0;
+                    egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
+                        if members.is_empty() {
+                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+                            ui.painter().text(r.center(), Align2::CENTER_CENTER, crate::i18n::tr("No one is speaking"), FontId::proportional(12.5), t.text_muted);
+                        } else {
+                            for (_uid, name, avatar, speaking, muted, deafened) in &members {
+                                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+                                if *speaking {
+                                    ui.painter().rect_filled(row, 6.0, rgba(35, 165, 90, 32));
+                                }
+                                let av = Rect::from_center_size(pos2(row.left() + 14.0, row.center().y), vec2(20.0, 20.0));
+                                crate::ui::paint_avatar(ui, av, avatar.clone(), name);
+                                if *speaking {
+                                    crate::ui::avatar_stroke(ui.painter(), av, 1.5, Stroke::new(2.0_f32, VOICE_GREEN));
+                                }
+                                let mut right = row.right() - 4.0;
+                                if *deafened {
+                                    ui.painter().text(pos2(right - 8.0, row.center().y), Align2::CENTER_CENTER, crate::style::icon::DEAFENED, icon_font(13.0), VOICE_RED);
+                                    right -= 18.0;
+                                }
+                                if *muted {
+                                    ui.painter().text(pos2(right - 8.0, row.center().y), Align2::CENTER_CENTER, crate::style::icon::MIC_OFF, icon_font(13.0), VOICE_RED);
+                                    right -= 18.0;
+                                }
+                                let name_rect = Rect::from_min_max(pos2(av.right() + 8.0, row.top()), pos2(right, row.bottom()));
+                                ui.painter_at(name_rect).text(
+                                    pos2(name_rect.left(), name_rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                    name,
+                                    if *speaking { bold_font(13.0) } else { FontId::proportional(13.0) },
+                                    if *speaking { t.header_primary } else { t.text_normal },
+                                );
+                            }
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+                    let bw = (bar.width() - 12.0) / 3.0;
+                    let btns = [
+                        (
+                            "mini_voice_mute",
+                            if self_mute { crate::style::icon::MIC_OFF } else { crate::style::icon::MIC },
+                            crate::i18n::tr(if self_mute { "Unmute" } else { "Mute" }),
+                            self_mute,
+                            false,
+                        ),
+                        (
+                            "mini_voice_deaf",
+                            if self_deaf { crate::style::icon::DEAFENED } else { crate::style::icon::HEADPHONES },
+                            crate::i18n::tr(if self_deaf { "Undeafen" } else { "Deafen" }),
+                            self_deaf,
+                            false,
+                        ),
+                        ("mini_voice_leave", HANG_UP, crate::i18n::tr("Disconnect"), false, true),
+                    ];
+                    for (idx, (id_str, glyph, tip, active_red, is_danger)) in btns.into_iter().enumerate() {
+                        let r = Rect::from_min_size(pos2(bar.left() + idx as f32 * (bw + 6.0), bar.top()), vec2(bw, 32.0));
+                        let resp = ui.interact(r, egui::Id::new(id_str), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        crate::ui::a11y(&resp, egui::WidgetType::Button, tip);
+                        let fill = if is_danger && resp.hovered() {
+                            VOICE_RED
+                        } else if active_red {
+                            rgba(242, 63, 67, 45)
+                        } else {
+                            crate::ui::soundboard::button_fill(false, resp.hovered(), &t)
+                        };
+                        let fg = if is_danger && resp.hovered() {
+                            Color32::WHITE
+                        } else if active_red {
+                            VOICE_RED
+                        } else if resp.hovered() {
+                            t.header_primary
+                        } else {
+                            t.interactive_normal
+                        };
+                        ui.painter().rect_filled(r, 6.0, fill);
+                        ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, icon_font(16.0), fg);
+                        if resp.on_hover_text(tip).clicked() {
+                            match idx {
+                                0 => toggle_mute = true,
+                                1 => toggle_deaf = true,
+                                _ => disconnect = true,
+                            }
+                        }
+                    }
+                });
+        });
+
+        if let Some(pos) = new_pos {
+            self.voice_ui.prefs.mini_window_pos = Some(pos);
+            self.voice_ui.changed();
+        }
+        if toggle_filter {
+            self.voice_ui.prefs.mini_window_only_speaking = !self.voice_ui.prefs.mini_window_only_speaking;
+            self.voice_ui.changed();
+        }
+        if toggle_mute {
+            self.toggle_self_mute();
+        }
+        if toggle_deaf {
+            self.toggle_self_deaf();
+        }
+        if disconnect {
+            self.voice_mini_open = false;
+            self.leave_voice();
+        } else if close {
+            self.voice_mini_open = false;
+        }
+    }
+}
+
+/// Ordered member list for the voice mini-window: `me` first, then others in
+/// channel order, optionally filtered to currently speaking users.
+fn select_mini_members(me: Option<Id>, channel_users: &[Id], speaking: &HashSet<u64>, only_speaking: bool) -> Vec<Id> {
+    let others = channel_users.iter().copied().filter(move |u| Some(*u) != me);
+    me.into_iter().chain(others).filter(|u| !only_speaking || speaking.contains(&u.0)).collect()
 }
 
 /// Ping over the last five minutes: a green line with a soft fill, ms on the
@@ -2085,5 +2385,46 @@ mod tests {
         let mut p = p;
         p.set_input_sensitivity(voice::SPEAKING_THRESHOLD_DB);
         assert!(!p.auto_sensitivity() && p.automatic_sensitivity == Some(false));
+    }
+
+    #[test]
+    fn same_guild_switch_reuses_voice_server() {
+        let mut s = VoiceSession {
+            guild: Some(Id(1)),
+            channel: Id(10),
+            gen: 1,
+            joined_at: Instant::now(),
+            attempt: 0,
+            rejoin: None,
+            leave_pending: false,
+            up_since: None,
+            session_id: Some("sid".into()),
+            server: Some(("tok".into(), "us-east.discord.media".into())),
+            started: true,
+            connected: true,
+            dropped: false,
+            ping: None,
+            speaking: HashSet::new(),
+            pings: VecDeque::new(),
+            stats_open: false,
+            connected_at: None,
+            phase: "",
+            gateway_session: None,
+            bitrate_sent: None,
+        };
+        assert_eq!(reusable_server(Some(&s), Some(Id(1))), s.server);
+        assert_eq!(reusable_server(Some(&s), Some(Id(2))), None);
+        assert_eq!(reusable_server(Some(&s), None), None);
+        s.rejoin = Some(Rejoin { due: Instant::now(), left_at: None, departed: false, why: String::new() });
+        assert_eq!(reusable_server(Some(&s), Some(Id(1))), None);
+    }
+
+    #[test]
+    fn mini_window_members_puts_me_first_and_filters_speaking() {
+        let users = [Id(2), Id(1), Id(3)];
+        let speaking = HashSet::from([3u64]);
+        assert_eq!(select_mini_members(Some(Id(1)), &users, &speaking, false), vec![Id(1), Id(2), Id(3)]);
+        assert_eq!(select_mini_members(Some(Id(1)), &users, &speaking, true), vec![Id(3)]);
+        assert_eq!(select_mini_members(None, &users, &speaking, true), vec![Id(3)]);
     }
 }

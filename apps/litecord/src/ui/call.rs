@@ -927,14 +927,25 @@ impl LiteCord {
                 }
             }
             let glyph = if muted || volume <= 0.001 { SPEAKER_OFF } else { crate::style::icon::SPEAK };
-            let vr = round_button(ui, vol, egui::Id::new("call_stream_volume"), Color32::TRANSPARENT, overlay(0.16), glyph, 17.0, t.header_primary, "Stream Volume");
             let open_id = egui::Id::new("call_stream_volume_open");
             let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+            let vr = ui.interact(vol, egui::Id::new("call_stream_volume"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            super::a11y(&vr, egui::WidgetType::Button, crate::i18n::tr("Stream Volume"));
+            ui.painter().circle_filled(vol.center(), vol.width() / 2.0, if vr.hovered() || open { overlay(0.16) } else { Color32::TRANSPARENT });
+            ui.painter().text(vol.center(), Align2::CENTER_CENTER, glyph, icon_font(17.0), t.header_primary);
             if vr.clicked() {
-                open = !open;
+                self.toggle_watch_mute(streamer);
             }
+            let pop = Rect::from_min_size(pos2(vol.center().x - 30.0, vol.top() - 168.0), vec2(60.0, 156.0));
+            // Bridge the 12 px gap between the speaker button and the slider popup so
+            // moving the pointer up onto the slider doesn't close it.
+            let hover_zone = Rect::from_min_max(pos2(pop.left().min(vol.left()), pop.top()), pos2(pop.right().max(vol.right()), vol.bottom())).expand(4.0);
+            let in_zone = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| hover_zone.contains(p)));
+            if vr.hovered() {
+                open = true;
+            }
+            let mut dragging = false;
             if open {
-                let pop = Rect::from_min_size(pos2(vol.center().x - 30.0, vol.top() - 168.0), vec2(60.0, 156.0));
                 let resp = egui::Area::new(egui::Id::new("call_stream_volume_pop")).order(Order::Foreground).fixed_pos(pop.min).show(ui.ctx(), |ui| {
                     let (r, _) = ui.allocate_exact_size(pop.size(), Sense::hover());
                     ui.painter().rect_filled(r, 10.0, t.bg_floating);
@@ -950,9 +961,10 @@ impl LiteCord {
                     ui.painter().rect_filled(Rect::from_min_max(pos2(track.left(), track.bottom() - fill_h), track.max), 3.0, t.accent);
                     ui.painter().circle_filled(pos2(track.center().x, track.bottom() - fill_h), 8.0, Color32::WHITE);
                     ui.painter().text(pos2(r.center().x, r.bottom() - 16.0), Align2::CENTER_CENTER, format!("{:.0}%", v * 100.0), FontId::proportional(12.0), t.text_normal);
-                    (v, tr.drag_stopped() || tr.clicked())
+                    (v, tr.drag_stopped() || tr.clicked(), tr.dragged())
                 });
-                let (v, done) = resp.inner;
+                let (v, done, is_drag) = resp.inner;
+                dragging = is_drag;
                 if (v - volume).abs() > f32::EPSILON || done {
                     // Like Discord's: turning a muted stream up unmutes it.
                     if muted && v > 0.0 {
@@ -960,10 +972,9 @@ impl LiteCord {
                     }
                     self.set_watch_volume(streamer, v, done);
                 }
-                let outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !resp.response.rect.contains(p) && !vol.contains(p)));
-                if outside {
-                    open = false;
-                }
+            }
+            if !in_zone && !dragging {
+                open = false;
             }
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }

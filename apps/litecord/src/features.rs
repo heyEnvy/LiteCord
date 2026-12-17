@@ -825,6 +825,8 @@ pub struct AppearancePrefs {
     pub profile_themes: bool,
     /// Avatars drawn as rounded squares instead of circles.
     pub square_avatars: bool,
+    /// Hide circular Nitro avatar decorations everywhere.
+    pub hide_avatar_decorations: bool,
     /// Profile cards show their colours' hex codes, to copy.
     pub profile_colour_codes: bool,
     /// List rows (channels, DMs, members): 0 compact, 1 default, 2 spacious.
@@ -864,6 +866,7 @@ impl Default for AppearancePrefs {
             sync_theme: true,
             profile_themes: true,
             square_avatars: false,
+            hide_avatar_decorations: false,
             profile_colour_codes: false,
             ui_density: 1,
             toast_seconds: 5,
@@ -1155,6 +1158,7 @@ pub fn apply_prefs(prefs: &LocalPrefs) {
     crate::ui::PROFILE_THEMES.store(prefs.appearance.profile_themes, Relaxed);
     crate::ui::DATA_SAVER.store(prefs.chat.data_saver, Relaxed);
     crate::ui::SQUARE_AVATARS.store(prefs.appearance.square_avatars, Relaxed);
+    crate::ui::HIDE_AVATAR_DECORATIONS.store(prefs.appearance.hide_avatar_decorations, Relaxed);
     crate::ui::CUSTOM_SATURATION.store(if prefs.accessibility.saturation_custom { prefs.accessibility.saturation.clamp(0.0, 1.0) } else { 1.0 }.to_bits(), Relaxed);
     crate::ui::HIDE_INVITES.store(prefs.streaming_hides(|p| p.streamer_hide_invites), Relaxed);
     crate::ui::IMAGE_ALT.store(prefs.accessibility.image_descriptions, Relaxed);

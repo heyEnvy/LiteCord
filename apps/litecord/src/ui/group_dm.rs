@@ -69,6 +69,7 @@ impl LiteCord {
         let owner = self.store.channels.get(&ch).and_then(|c| c.owner_id);
         let me = self.store.me_id();
         let mut open: Option<(User, egui::Pos2)> = None;
+        let mut menu: Option<(User, egui::Pos2)> = None;
         let mut invite = false;
         ScrollArea::vertical().id_salt(("group_members", ch.0)).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -138,6 +139,9 @@ impl LiteCord {
                 if resp.clicked() {
                     open = Some((user.clone(), rect.left_top()));
                 }
+                if resp.secondary_clicked() {
+                    menu = Some((user.clone(), resp.interact_pointer_pos().unwrap_or(rect.center())));
+                }
             }
             // Discord: 16 px under the list, 16 px in from the left, 8 from
             // the right: a 40 px button with the icon before its label.
@@ -161,6 +165,9 @@ impl LiteCord {
             let list = ui.max_rect();
             let at = if list.center().x < ui.ctx().screen_rect().center().x { egui::pos2(list.right() + 12.0, at.y) } else { at - vec2(352.0, 0.0) };
             self.open_profile(user, None, at);
+        }
+        if let Some((user, at)) = menu {
+            self.open_group_member_menu(ch, user, at);
         }
         if invite {
             self.open_group_invite(ch);
