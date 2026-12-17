@@ -988,6 +988,42 @@ fn upload_tile(ui: &mut Ui, t: &crate::style::Theme, u: &crate::features::Pendin
 }
 
 impl LiteCord {
+    /// The channels kept open as tabs (channel menu → Open in New Tab), the shown one lit.
+    /// A tab for a channel that's gone (left the server, closed DM) drops out.
+    fn tab_strip(&mut self, ui: &mut Ui, shown: Id) {
+        self.tabs.retain(|c| self.store.channels.contains_key(c));
+        if self.tabs.is_empty() {
+            return;
+        }
+        let t = self.theme.clone();
+        let (mut go, mut close) = (None, None);
+        egui::ScrollArea::horizontal().id_salt("chat_tabs").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for &id in &self.tabs {
+                    let Some(c) = self.store.channels.get(&id) else { continue };
+                    let on = id == shown;
+                    let label = format!("{} {}", super::channel_icon(c.kind), self.store.label(c));
+                    let text = RichText::new(label).size(13.0).color(if on { t.text_normal } else { t.text_muted });
+                    if ui.selectable_label(on, text).clicked() && !on {
+                        go = Some(id);
+                    }
+                    if ui.small_button("×").on_hover_text(crate::i18n::tr("Close Tab")).clicked() {
+                        close = Some(id);
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        });
+        ui.add_space(2.0);
+        if let Some(id) = close {
+            self.tabs.retain(|&c| c != id);
+        }
+        if let Some(id) = go {
+            self.current_guild = self.store.channels.get(&id).and_then(|c| c.guild_id);
+            self.select_channel(Some(id));
+        }
+    }
+
     pub fn chat_ui(&mut self, ui: &mut Ui) {
         super::nitro_home::let_go_unless_shown(ui.ctx());
         super::nitro_subscriber::let_go_unless_shown(ui.ctx());
@@ -1029,6 +1065,7 @@ impl LiteCord {
         };
         let Some(channel) = self.store.channels.get(&ch).cloned() else { return };
         let name = self.store.label(&channel);
+        self.tab_strip(ui, ch);
         // A hidden channel (ShowHiddenChannels port): header and everything
         // after it — search, call buttons, message list, composer — are
         // replaced by the lock screen, so nothing reaches Discord for it.

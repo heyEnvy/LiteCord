@@ -587,6 +587,8 @@ pub struct LiteCord {
     rgb: crate::rgb::Clock,
     /// The colour theme choice the theme was last built with (see [`LiteCord::theme_color`]).
     theme_color_in_use: Option<String>,
+    /// Channels kept open as tabs above the chat (this session only).
+    pub tabs: Vec<Id>,
     /// The notification-area icon's picks (Open, About, Reset, Restart, Quit).
     tray: Option<std::sync::mpsc::Receiver<crate::tray::TrayAction>>,
     /// Whether the tray icon is actually on screen (a Linux panel can restart).
@@ -1007,6 +1009,7 @@ impl LiteCord {
             device_theme_at: None,
             rgb: Default::default(),
             theme_color_in_use: None,
+            tabs: Vec::new(),
             tray,
             tray_usable,
             window_hidden: false,

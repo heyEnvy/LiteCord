@@ -31,6 +31,8 @@ pub enum ChannelAct {
     Create(u8),
     Delete,
     CopyId,
+    /// Keep it open as a tab above the chat, or close its tab.
+    Tab,
     /// Category: fold it in the channel list, or unfold it.
     Collapse,
     /// Category: fold every category of the server.
@@ -98,6 +100,9 @@ impl LiteCord {
             rows.push(item(None, if voice { "Invite to Voice" } else { "Invite to Channel" }, ChannelAct::Invite));
         }
         rows.push(item(None, "Copy Link", ChannelAct::CopyLink));
+        if !voice {
+            rows.push(item(None, if self.tabs.contains(&ch) { "Close Tab" } else { "Open in New Tab" }, ChannelAct::Tab));
+        }
         rows.push(Row::Sep);
         if voice {
             rows.push(item(None, crate::i18n::tr("Open Chat"), ChannelAct::OpenChat));
@@ -256,6 +261,12 @@ impl LiteCord {
                 self.ctx.copy_text(format!("https://discord.com/channels/{g}/{ch}"));
                 self.toast(crate::i18n::tr("Link copied."), false);
             }
+            ChannelAct::Tab => match self.tabs.iter().position(|&t| t == ch) {
+                Some(i) => {
+                    self.tabs.remove(i);
+                }
+                None => self.tabs.push(ch),
+            },
             ChannelAct::OpenChat => {
                 self.guild_pages.open = None;
                 self.select_channel(Some(ch));
