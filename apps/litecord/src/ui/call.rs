@@ -1117,7 +1117,7 @@ fn paint_tile_body(ui: &mut Ui, t: &Theme, rect: Rect, tile: &Tile, watched: boo
         let scale = (rect.width() / sz.x.max(1.0)).min(rect.height() / sz.y.max(1.0));
         let pic = Rect::from_center_size(rect.center(), sz * scale);
         p.rect_filled(rect, r, Color32::BLACK);
-        egui::Image::new((tex.id(), pic.size())).rounding(Rounding::same(r)).paint_at(ui, pic);
+        crate::camera::image(tex, pic.size(), tile.me && !tile.screen).rounding(Rounding::same(r)).paint_at(ui, pic);
     }
     p.rect_stroke(rect, r, Stroke::new(1.0_f32, rgba(255, 255, 255, 16)));
     if s > 0.0 {

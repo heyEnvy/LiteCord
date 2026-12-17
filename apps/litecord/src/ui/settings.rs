@@ -2507,11 +2507,36 @@ impl LiteCord {
         subheading(ui, t, "Zoom Level");
         note(ui, t, "Make everything in LiteCord bigger or smaller.");
         let drag_id = egui::Id::new("zoom_slider_drag");
-        let mut zoom = ui.data(|d| d.get_temp::<f32>(drag_id)).unwrap_or_else(|| ui.ctx().zoom_factor() * 100.0);
-        let r = ui.add(Slider::new(&mut zoom, 50.0..=200.0).clamping(egui::SliderClamping::Edits).step_by(10.0).suffix("%"));
-        if r.dragged() {
+        let mut zoom = ui.data(|d| d.get_temp::<f32>(drag_id)).unwrap_or_else(|| (ui.ctx().zoom_factor() * 100.0).round());
+        let mut released = false;
+        let mut holding = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let w = (ui.available_width() - 60.0).clamp(160.0, 360.0);
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click_and_drag());
+            let track = Rect::from_min_max(pos2(rect.left() + 5.0, rect.center().y - 4.0), pos2(rect.right() - 5.0, rect.center().y + 4.0));
+            holding = resp.dragged() || resp.is_pointer_button_down_on();
+            if let Some(p) = resp.interact_pointer_pos().filter(|_| holding || resp.clicked()) {
+                let raw = 50.0 + ((p.x - track.left()) / track.width()).clamp(0.0, 1.0) * 150.0;
+                zoom = (raw / 10.0).round() * 10.0;
+            }
+            let frac = ((zoom - 50.0) / 150.0).clamp(0.0, 1.0);
+            let x = track.left() + frac * track.width();
+            let p = ui.painter();
+            p.rect_filled(track, 4.0, overlay(0.24));
+            p.rect_filled(Rect::from_min_max(track.min, pos2(x, track.bottom())), 4.0, t.accent);
+            let knob = Rect::from_center_size(pos2(x, rect.center().y), vec2(10.0, 24.0));
+            p.rect_filled(knob.translate(vec2(0.0, 1.0)), 3.0, Color32::from_black_alpha(60));
+            p.rect_filled(knob, 3.0, Color32::WHITE);
+            if resp.hovered() || holding {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            released = resp.drag_stopped() || resp.clicked();
+            ui.label(RichText::new(format!("{zoom:.0}%")).font(bold_font(13.0)).color(t.text_normal));
+        });
+        if holding {
             ui.data_mut(|d| d.insert_temp(drag_id, zoom));
-        } else if r.drag_stopped() || r.changed() {
+        } else if released {
             ui.data_mut(|d| d.remove_temp::<f32>(drag_id));
             self.prefs.window.zoom = (zoom / 100.0).clamp(0.5, 2.0);
             crate::features::apply_zoom(ui.ctx(), self.prefs.window.zoom);
@@ -3434,7 +3459,7 @@ impl LiteCord {
             Some(tex) => {
                 let size = tex.size_vec2();
                 let fit = (rect.width() / size.x).min(rect.height() / size.y);
-                egui::Image::new((tex.id(), size * fit)).rounding(8.0).paint_at(ui, Rect::from_center_size(rect.center(), size * fit));
+                crate::camera::image(&tex, size * fit, true).rounding(8.0).paint_at(ui, Rect::from_center_size(rect.center(), size * fit));
             }
             None => {
                 let text = match &self.camera.test_error {
@@ -3469,6 +3494,70 @@ impl LiteCord {
             self.voice_ui.prefs.always_preview_video = v;
             self.voice_ui.changed();
         }
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Mirror self-preview",
+            "Off: what you see is what others see (true preview). On: mirror only your own preview like a bathroom mirror.",
+            self.voice_ui.prefs.camera_mirror_preview,
+        ) {
+            self.voice_ui.prefs.camera_mirror_preview = v;
+            self.voice_ui.apply();
+            self.voice_ui.changed();
+        }
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Flip camera",
+            "Flip your camera horizontally for both your preview and everyone in the call.",
+            self.voice_ui.prefs.camera_flip,
+        ) {
+            self.voice_ui.prefs.camera_flip = v;
+            self.voice_ui.apply();
+            self.voice_ui.changed();
+        }
+        ui.add_space(10.0);
+        let adj_changed = self.voice_ui.prefs.camera_flip
+            || self.voice_ui.prefs.camera_brightness.abs() >= 0.5
+            || self.voice_ui.prefs.camera_exposure.abs() >= 0.5
+            || self.voice_ui.prefs.camera_contrast.abs() >= 0.5
+            || self.voice_ui.prefs.camera_saturation.abs() >= 0.5;
+        ui.horizontal(|ui| {
+            subheading(ui, t, "Camera Adjustments");
+            if adj_changed {
+                ui.add_space(12.0);
+                if secondary_button(ui, t, "Reset").clicked() {
+                    self.voice_ui.prefs.camera_flip = false;
+                    self.voice_ui.prefs.camera_brightness = 0.0;
+                    self.voice_ui.prefs.camera_exposure = 0.0;
+                    self.voice_ui.prefs.camera_contrast = 0.0;
+                    self.voice_ui.prefs.camera_saturation = 0.0;
+                    self.voice_ui.apply();
+                    self.voice_ui.changed();
+                }
+            }
+        });
+        let sw = ui.available_width().min(360.0);
+        let mut live = false;
+        let mut save = false;
+        for (label, val) in [
+            ("Brightness", &mut self.voice_ui.prefs.camera_brightness),
+            ("Exposure", &mut self.voice_ui.prefs.camera_exposure),
+            ("Contrast", &mut self.voice_ui.prefs.camera_contrast),
+            ("Saturation", &mut self.voice_ui.prefs.camera_saturation),
+        ] {
+            field_label(ui, t, label);
+            let r = bipolar_slider(ui, t, val, sw);
+            live |= r.changed();
+            save |= r.drag_stopped() || (r.changed() && !r.dragged());
+        }
+        if live {
+            self.voice_ui.apply();
+        }
+        if save {
+            self.voice_ui.changed();
+        }
+        ui.add_space(8.0);
         note(ui, t, "Your camera is sent end-to-end encrypted, like your voice.");
     }
 
@@ -3860,6 +3949,13 @@ impl LiteCord {
             self.voice_ui.prefs.mini_window_auto_open = on;
             self.voice_ui.changed();
         }
+        field_label(ui, t, "Voice Mini-Window Transparency");
+        let mw_w = ui.available_width().min(320.0);
+        let mr = volume_slider(ui, t, &mut self.voice_ui.prefs.mini_window_transparency, 80.0, mw_w);
+        if mr.drag_stopped() || (mr.changed() && !mr.dragged()) {
+            self.voice_ui.changed();
+        }
+        note(ui, t, "How see-through the voice mini-window background is (0% solid, 80% very transparent).");
         ui.add_space(12.0);
 
         section(ui, t, 1, "Camera");
@@ -4124,6 +4220,45 @@ fn volume_slider(ui: &mut Ui, t: &Theme, value: &mut f32, max: f32, width: f32) 
     } else {
         resp.on_hover_text(format!("{:.0}%", *value))
     }
+}
+
+/// Centered -100%..+100% slider with a 0% snap point (Camera Adjustments).
+fn bipolar_slider(ui: &mut Ui, t: &Theme, value: &mut f32, width: f32) -> egui::Response {
+    let mut resp = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let (rect, mut r) = ui.allocate_exact_size(vec2((width - 54.0).max(120.0), 26.0), Sense::click_and_drag());
+            let track = Rect::from_min_max(pos2(rect.left() + 5.0, rect.center().y - 3.5), pos2(rect.right() - 5.0, rect.center().y + 3.5));
+            if let Some(p) = r.interact_pointer_pos().filter(|_| r.dragged() || r.is_pointer_button_down_on() || r.clicked()) {
+                let mut v = (((p.x - track.left()) / track.width()).clamp(0.0, 1.0) * 200.0 - 100.0).round();
+                if v.abs() <= 4.0 {
+                    v = 0.0;
+                }
+                if (v - *value).abs() >= 0.5 {
+                    *value = v;
+                    r.mark_changed();
+                }
+            }
+            let mid_x = track.center().x;
+            let x = track.left() + ((*value + 100.0) / 200.0).clamp(0.0, 1.0) * track.width();
+            let p = ui.painter();
+            p.rect_filled(track, 3.5, overlay(0.24));
+            p.rect_filled(Rect::from_min_max(pos2(x.min(mid_x), track.top()), pos2(x.max(mid_x), track.bottom())), 3.5, t.accent);
+            let knob = Rect::from_center_size(pos2(x, rect.center().y), vec2(10.0, 22.0));
+            p.rect_filled(knob.translate(vec2(0.0, 1.0)), 3.0, Color32::from_black_alpha(60));
+            p.rect_filled(knob, 3.0, Color32::WHITE);
+            if r.hovered() || r.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let text = if *value > 0.0 { format!("+{:.0}%", *value) } else { format!("{:.0}%", *value) };
+            ui.label(RichText::new(text).font(FontId::monospace(12.0)).color(t.text_normal));
+            r
+        })
+        .inner;
+    if !resp.dragged() {
+        resp = resp.on_hover_text(format!("{:+.0}%", *value));
+    }
+    resp
 }
 
 /// The mic test meter: thin ticks lit up to the level, dim below the level

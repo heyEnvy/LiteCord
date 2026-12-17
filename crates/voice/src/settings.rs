@@ -183,6 +183,55 @@ pub(crate) fn video_hardware_acceleration() -> bool {
     VIDEO_HARDWARE.load(Ordering::Acquire)
 }
 
+/// Live camera image adjustments applied to camera BGRA frames before preview
+/// and encoding. Every value defaults to 0.0 / false (zero CPU cost).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraAdjustments {
+    pub flip_horizontal: bool,
+    /// -1.0 ..= 1.0 (0.0 = unchanged)
+    pub brightness: f32,
+    /// -1.0 ..= 1.0 (0.0 = unchanged; multiplier 2^exposure)
+    pub exposure: f32,
+    /// -1.0 ..= 1.0 (0.0 = unchanged)
+    pub contrast: f32,
+    /// -1.0 ..= 1.0 (0.0 = unchanged; -1.0 = grayscale, 1.0 = 2x)
+    pub saturation: f32,
+}
+
+impl CameraAdjustments {
+    pub fn is_identity(&self) -> bool {
+        !self.flip_horizontal
+            && self.brightness.abs() < 1e-4
+            && self.exposure.abs() < 1e-4
+            && self.contrast.abs() < 1e-4
+            && self.saturation.abs() < 1e-4
+    }
+}
+
+static CAMERA_ADJUSTMENTS: Mutex<CameraAdjustments> = Mutex::new(CameraAdjustments {
+    flip_horizontal: false,
+    brightness: 0.0,
+    exposure: 0.0,
+    contrast: 0.0,
+    saturation: 0.0,
+});
+
+/// Update live camera adjustments (flip, brightness, exposure, contrast, saturation).
+pub fn set_camera_adjustments(adj: CameraAdjustments) {
+    let mut g = CAMERA_ADJUSTMENTS.lock().unwrap_or_else(|e| e.into_inner());
+    *g = CameraAdjustments {
+        flip_horizontal: adj.flip_horizontal,
+        brightness: adj.brightness.clamp(-1.0, 1.0),
+        exposure: adj.exposure.clamp(-1.0, 1.0),
+        contrast: adj.contrast.clamp(-1.0, 1.0),
+        saturation: adj.saturation.clamp(-1.0, 1.0),
+    };
+}
+
+pub(crate) fn camera_adjustments() -> CameraAdjustments {
+    *CAMERA_ADJUSTMENTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Cameras on macOS, which are experimental (off unless turned on).
 static MACOS_CAMERAS: AtomicBool = AtomicBool::new(false);
 

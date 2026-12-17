@@ -346,6 +346,20 @@ pub struct VoicePrefs {
     pub mini_window_only_speaking: bool,
     /// Last saved screen position (points) of the voice mini-window.
     pub mini_window_pos: Option<(f32, f32)>,
+    /// Voice mini-window background transparency (0.0 = solid, 80.0 = very transparent).
+    pub mini_window_transparency: f32,
+    /// Mirror only your own camera preview (off = true "what you see is what they see").
+    pub camera_mirror_preview: bool,
+    /// Flip your outgoing camera horizontally (affects both preview and stream).
+    pub camera_flip: bool,
+    /// Camera brightness adjustment (-100.0 ..= 100.0).
+    pub camera_brightness: f32,
+    /// Camera exposure adjustment (-100.0 ..= 100.0).
+    pub camera_exposure: f32,
+    /// Camera contrast adjustment (-100.0 ..= 100.0).
+    pub camera_contrast: f32,
+    /// Camera saturation adjustment (-100.0 ..= 100.0).
+    pub camera_saturation: f32,
 }
 
 impl Default for VoicePrefs {
@@ -407,11 +421,27 @@ impl Default for VoicePrefs {
             mini_window_auto_open: false,
             mini_window_only_speaking: false,
             mini_window_pos: None,
+            mini_window_transparency: 20.0,
+            camera_mirror_preview: false,
+            camera_flip: false,
+            camera_brightness: 0.0,
+            camera_exposure: 0.0,
+            camera_contrast: 0.0,
+            camera_saturation: 0.0,
         }
     }
 }
 
 impl VoicePrefs {
+    pub fn camera_adjustments(&self) -> voice::CameraAdjustments {
+        voice::CameraAdjustments {
+            flip_horizontal: self.camera_flip,
+            brightness: (self.camera_brightness / 100.0).clamp(-1.0, 1.0),
+            exposure: (self.camera_exposure / 100.0).clamp(-1.0, 1.0),
+            contrast: (self.camera_contrast / 100.0).clamp(-1.0, 1.0),
+            saturation: (self.camera_saturation / 100.0).clamp(-1.0, 1.0),
+        }
+    }
     /// "Reset Voice Settings": everything back to default but your choices about
     /// particular people and sounds.
     pub fn reset(&mut self) {
@@ -561,6 +591,8 @@ impl VoiceUi {
     pub fn apply(&self) {
         voice::set_audio_settings(&self.prefs.audio());
         voice::set_video_hardware_acceleration(self.prefs.video_hardware_acceleration);
+        voice::set_camera_adjustments(self.prefs.camera_adjustments());
+        crate::camera::MIRROR_PREVIEW.store(self.prefs.camera_mirror_preview, std::sync::atomic::Ordering::Relaxed);
         // (Push to Talk without a key yet would mute you for good: voice activity until one is set.)
         crate::hotkey::set_push_to_talk((self.prefs.push_to_talk && self.prefs.ptt_key != 0).then_some(self.prefs.ptt_key));
         use crate::hotkey::Toggle;
@@ -1983,11 +2015,16 @@ impl LiteCord {
         let self_mute = self.self_mute || self.self_deaf;
         let self_deaf = self.self_deaf;
         let saved_pos = self.voice_ui.prefs.mini_window_pos;
+        let transparency = self.voice_ui.prefs.mini_window_transparency.clamp(0.0, 80.0);
+        let bg_alpha = ((1.0 - transparency / 100.0) * 255.0).round() as u8;
+        let bg_fill = Color32::from_rgba_unmultiplied(t.bg_floating.r(), t.bg_floating.g(), t.bg_floating.b(), bg_alpha);
+        let border_color = Color32::from_rgba_unmultiplied(t.border_subtle.r(), t.border_subtle.g(), t.border_subtle.b(), bg_alpha.max(60));
         let visible_rows = members.len().clamp(1, 8) as f32;
-        let height = 16.0 + 26.0 + 6.0 + visible_rows * 28.0 + 8.0 + 32.0;
+        let height = 16.0 + 26.0 + 6.0 + visible_rows * 28.0 + 6.0 + 18.0 + 6.0 + 32.0;
         let mut builder = egui::ViewportBuilder::default()
             .with_title("LiteCord Voice")
             .with_decorations(false)
+            .with_transparent(true)
             .with_always_on_top()
             .with_resizable(false)
             .with_taskbar(false)
@@ -2002,6 +2039,7 @@ impl LiteCord {
         let mut toggle_deaf = false;
         let mut disconnect = false;
         let mut new_pos: Option<(f32, f32)> = None;
+        let mut new_transparency: Option<(f32, bool)> = None;
 
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("voice_mini_window"), builder, |vctx, _class| {
             if vctx.input(|i| i.viewport().close_requested()) {
@@ -2021,7 +2059,7 @@ impl LiteCord {
                 }
             }
             egui::CentralPanel::default()
-                .frame(Frame::none().fill(t.bg_floating).stroke(Stroke::new(1.0_f32, t.border_subtle)).inner_margin(Margin::same(8.0)))
+                .frame(Frame::none().fill(bg_fill).rounding(10.0).stroke(Stroke::new(1.0_f32, border_color)).inner_margin(Margin::same(8.0)))
                 .show(vctx, |ui| {
                     // Draggable header: status dot + channel name + filter & close buttons.
                     let (hdr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
@@ -2115,7 +2153,29 @@ impl LiteCord {
                         }
                     });
 
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
+                    // Inline transparency slider (0% solid .. 80% transparent).
+                    let (trow, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+                    let label_w = 34.0;
+                    let srect = Rect::from_min_max(trow.min, pos2(trow.right() - label_w, trow.max.y));
+                    let sresp = ui.interact(srect, egui::Id::new("mini_voice_transparency"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let track = Rect::from_min_max(pos2(srect.left() + 4.0, srect.center().y - 2.0), pos2(srect.right() - 4.0, srect.center().y + 2.0));
+                    let mut tr_val = transparency;
+                    if let Some(p) = sresp.interact_pointer_pos().filter(|_| sresp.dragged() || sresp.is_pointer_button_down_on() || sresp.clicked()) {
+                        tr_val = (((p.x - track.left()) / track.width()).clamp(0.0, 1.0) * 80.0).round();
+                        new_transparency = Some((tr_val, sresp.drag_stopped() || sresp.clicked()));
+                    } else if sresp.drag_stopped() {
+                        new_transparency = Some((tr_val, true));
+                    }
+                    let frac = (tr_val / 80.0).clamp(0.0, 1.0);
+                    let kx = track.left() + frac * track.width();
+                    ui.painter().rect_filled(track, 2.0, rgba(255, 255, 255, 45));
+                    ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(kx, track.bottom())), 2.0, t.accent);
+                    ui.painter().circle_filled(pos2(kx, track.center().y), 5.0, Color32::WHITE);
+                    ui.painter().text(pos2(trow.right(), trow.center().y), Align2::RIGHT_CENTER, format!("{tr_val:.0}%"), FontId::proportional(11.0), t.text_muted);
+                    sresp.on_hover_text(crate::i18n::tr("Background transparency"));
+
+                    ui.add_space(6.0);
                     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
                     let bw = (bar.width() - 12.0) / 3.0;
                     let btns = [
@@ -2171,6 +2231,12 @@ impl LiteCord {
         if let Some(pos) = new_pos {
             self.voice_ui.prefs.mini_window_pos = Some(pos);
             self.voice_ui.changed();
+        }
+        if let Some((tr_val, save)) = new_transparency {
+            self.voice_ui.prefs.mini_window_transparency = tr_val;
+            if save {
+                self.voice_ui.changed();
+            }
         }
         if toggle_filter {
             self.voice_ui.prefs.mini_window_only_speaking = !self.voice_ui.prefs.mini_window_only_speaking;

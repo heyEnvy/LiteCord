@@ -9,6 +9,20 @@ use eframe::egui::{self, vec2, Align2, Color32, Frame, Order, RichText, Sense};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
+/// Mirror only your own camera preview (off = true "what you see is what they see").
+pub static MIRROR_PREVIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Build an `egui::Image` for a camera texture, mirroring horizontally when
+/// `is_self` and `MIRROR_PREVIEW` is enabled.
+pub fn image(tex: &egui::TextureHandle, size: egui::Vec2, is_self: bool) -> egui::Image<'_> {
+    let img = egui::Image::new((tex.id(), size));
+    if is_self && MIRROR_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) {
+        img.uv(egui::Rect::from_min_max(egui::pos2(1.0, 0.0), egui::pos2(0.0, 1.0)))
+    } else {
+        img
+    }
+}
+
 /// The camera glyph (Segoe icons' "Video").
 pub const CAMERA: &str = "\u{E714}";
 
@@ -277,7 +291,7 @@ impl LiteCord {
                     (Some(tex), _) => {
                         let size = tex.size_vec2();
                         let fit = (rect.width() / size.x).min(rect.height() / size.y);
-                        egui::Image::new((tex.id(), size * fit)).rounding(8.0).paint_at(ui, egui::Rect::from_center_size(rect.center(), size * fit));
+                        image(tex, size * fit, true).rounding(8.0).paint_at(ui, egui::Rect::from_center_size(rect.center(), size * fit));
                     }
                     (None, Some(e)) => {
                         ui.painter().text(rect.center(), Align2::CENTER_CENTER, e, egui::FontId::proportional(14.0), t.text_muted);
@@ -352,7 +366,7 @@ impl LiteCord {
         let p = ui.painter_at(stage);
         p.rect_filled(stage, 12.0, Color32::BLACK);
         let video = crate::golive::fit(stage, tex.size_vec2().x, tex.size_vec2().y);
-        egui::Image::new((tex.id(), video.size())).rounding(8.0).paint_at(ui, video);
+        image(&tex, video.size(), Some(user) == self.store.me_id()).rounding(8.0).paint_at(ui, video);
         // Whose camera it is, bottom-left.
         let gid = self.current_channel.and_then(|c| self.store.channels.get(&c)).and_then(|c| c.guild_id);
         let name = self
@@ -393,7 +407,7 @@ impl LiteCord {
                 let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
                 ui.painter().rect_filled(r, 0.0, Color32::BLACK);
                 let video = crate::golive::fit(r, tex.size_vec2().x, tex.size_vec2().y);
-                egui::Image::new((tex.id(), video.size())).paint_at(ui, video);
+                image(&tex, video.size(), self.camera.focused == self.store.me_id()).paint_at(ui, video);
                 if ui.rect_contains_pointer(r) {
                     ui.painter().text(egui::pos2(r.right() - 20.0, r.top() + 20.0), Align2::RIGHT_TOP, "Esc to exit full screen", egui::FontId::proportional(13.0), crate::style::rgba(255, 255, 255, 140));
                 }

@@ -710,7 +710,7 @@ fn encode_loop(
                 "The selected screen or window stopped sharing"
             });
         }
-        let frame = match capture.frames.recv_timeout(Duration::from_millis(100)) {
+        let mut frame = match capture.frames.recv_timeout(Duration::from_millis(100)) {
             Ok(frame) => {
                 capture.pending.store(false, Ordering::Release);
                 Some(frame)
@@ -731,7 +731,10 @@ fn encode_loop(
             break;
         }
         let now = Instant::now();
-        if let Some(frame) = &frame {
+        if let Some(frame) = &mut frame {
+            if matches!(settings.source, SourceId::Camera(_)) {
+                apply_camera_adjustments(frame, crate::settings::camera_adjustments());
+            }
             first_frame_deadline = None;
             if last_preview.is_none_or(|at| now.duration_since(at) >= PREVIEW_INTERVAL)
                 && preview_wanted.swap(false, Ordering::AcqRel)
@@ -1214,6 +1217,70 @@ pub(crate) fn downscale_bgra(
         }
     });
     Ok(())
+}
+
+/// In-place BGRA camera adjustments (horizontal flip + exposure/contrast/brightness LUT
+/// + BT.709 saturation). Zero-cost no-op when `adj.is_identity()`.
+#[cfg(any(test, target_os = "windows", target_os = "macos"))]
+fn apply_camera_adjustments(frame: &mut RawFrame, adj: crate::settings::CameraAdjustments) {
+    if adj.is_identity() {
+        return;
+    }
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    let row_bytes = width.saturating_mul(4);
+    if width == 0 || height == 0 || frame.stride < row_bytes || frame.data.len() < frame.stride.saturating_mul(height) {
+        return;
+    }
+
+    if adj.flip_horizontal {
+        for y in 0..height {
+            let row = &mut frame.data[y * frame.stride..y * frame.stride + row_bytes];
+            for x in 0..width / 2 {
+                let a = x * 4;
+                let b = (width - 1 - x) * 4;
+                for c in 0..4 {
+                    row.swap(a + c, b + c);
+                }
+            }
+        }
+    }
+
+    let has_tone = adj.brightness.abs() >= 1e-4 || adj.exposure.abs() >= 1e-4 || adj.contrast.abs() >= 1e-4;
+    let has_sat = adj.saturation.abs() >= 1e-4;
+    if !has_tone && !has_sat {
+        return;
+    }
+
+    let mut lut = [0u8; 256];
+    let exp_mul = 2.0_f32.powf(adj.exposure.clamp(-1.0, 1.0));
+    let c = adj.contrast.clamp(-1.0, 1.0);
+    let con_mul = if c >= 0.0 { 1.0 + c } else { 1.0 / (1.0 - c) };
+    let bright_add = adj.brightness.clamp(-1.0, 1.0) * 0.5;
+    for (i, slot) in lut.iter_mut().enumerate() {
+        let mut f = (i as f32 / 255.0) * exp_mul;
+        f = (f - 0.5) * con_mul + 0.5 + bright_add;
+        *slot = (f.clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+
+    let sat = (1.0 + adj.saturation.clamp(-1.0, 1.0)).max(0.0);
+    for y in 0..height {
+        let row = &mut frame.data[y * frame.stride..y * frame.stride + row_bytes];
+        for px in row.chunks_exact_mut(4) {
+            let mut b = if has_tone { lut[px[0] as usize] } else { px[0] } as f32;
+            let mut g = if has_tone { lut[px[1] as usize] } else { px[1] } as f32;
+            let mut r = if has_tone { lut[px[2] as usize] } else { px[2] } as f32;
+            if has_sat {
+                let luma = 0.0722 * b + 0.7152 * g + 0.2126 * r;
+                b = (luma + (b - luma) * sat).clamp(0.0, 255.0);
+                g = (luma + (g - luma) * sat).clamp(0.0, 255.0);
+                r = (luma + (r - luma) * sat).clamp(0.0, 255.0);
+            }
+            px[0] = b.round() as u8;
+            px[1] = g.round() as u8;
+            px[2] = r.round() as u8;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1866,5 +1933,30 @@ mod tests {
                 .all(|source| matches!(source.id, SourceId::Window(_))),
             "monitors come first"
         );
+    }
+
+    #[test]
+    fn camera_adjustments_flip_brightness_and_grayscale() {
+        use crate::settings::CameraAdjustments;
+        let orig = vec![
+            10, 20, 200, 255, // pixel 0: reddish (BGRA)
+            200, 30, 10, 255, // pixel 1: bluish (BGRA)
+        ];
+        let mut frame = RawFrame { width: 2, height: 1, stride: 8, data: orig.clone() };
+        apply_camera_adjustments(&mut frame, CameraAdjustments::default());
+        assert_eq!(frame.data, orig);
+
+        apply_camera_adjustments(&mut frame, CameraAdjustments { flip_horizontal: true, ..Default::default() });
+        assert_eq!(&frame.data[0..4], &orig[4..8]);
+        assert_eq!(&frame.data[4..8], &orig[0..4]);
+
+        let mut gray = RawFrame { width: 2, height: 1, stride: 8, data: orig.clone() };
+        apply_camera_adjustments(&mut gray, CameraAdjustments { saturation: -1.0, ..Default::default() });
+        assert_eq!(gray.data[0], gray.data[1]);
+        assert_eq!(gray.data[1], gray.data[2]);
+
+        let mut bright = RawFrame { width: 2, height: 1, stride: 8, data: orig };
+        apply_camera_adjustments(&mut bright, CameraAdjustments { brightness: 1.0, ..Default::default() });
+        assert!(bright.data[0] > 10 && bright.data[2] == 255);
     }
 }

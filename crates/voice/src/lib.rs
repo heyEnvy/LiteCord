@@ -86,8 +86,9 @@ pub use audio::call_input_level_db;
 pub use ogg_opus::{OPUS_RATE, OggOpus};
 pub(crate) use presentation::{PlaybackFrame, Presentation};
 pub use settings::{
-    AudioDevice, AudioDevices, AudioSettings, MicTest, audio_devices, audio_settings,
-    set_audio_settings, set_macos_cameras, set_push_to_talk, set_video_hardware_acceleration,
+    AudioDevice, AudioDevices, AudioSettings, CameraAdjustments, MicTest, audio_devices,
+    audio_settings, set_audio_settings, set_camera_adjustments, set_macos_cameras,
+    set_push_to_talk, set_video_hardware_acceleration,
 };
 
 /// The browser user agent voice sockets open with (the app's, set once at
