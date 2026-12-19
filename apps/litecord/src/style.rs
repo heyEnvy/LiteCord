@@ -1843,9 +1843,6 @@ pub mod icon {
     /// People with a plus (Discord's "Add to DM"; the button isn't built yet).
     #[allow(dead_code)]
     pub const GROUP_PLUS: &str = "\u{F1016}";
-    /// Segoe's OpenPane / ClosePane: show or hide the channel list.
-    pub const PANE_OPEN: &str = "\u{E8A0}";
-    pub const PANE_CLOSE: &str = "\u{E89F}";
     /// A filled person in a circle (Discord's "Show User Profile").
     pub const USER_CIRCLE: &str = "\u{F1017}";
     /// Discord's BadgeIcon (a rosette), OrbsIcon, UserCircleIcon (filled) and

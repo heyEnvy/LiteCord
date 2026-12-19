@@ -1919,6 +1919,10 @@ impl LiteCord {
     // ---- profiles ---------------------------------------------------------
 
     pub fn open_profile(&mut self, user: User, guild: Option<Id>, pos: Pos2) {
+        if self.profile.as_ref().is_some_and(|p| p.user.id == user.id && p.guild == guild) {
+            self.profile = None;
+            return;
+        }
         if self.profiles.get(&(user.id, guild)).is_none_or(|r| r.is_err()) {
             self.backend.send(Command::FetchProfile { user: user.id, guild });
         }

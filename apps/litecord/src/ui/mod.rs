@@ -262,23 +262,6 @@ impl LiteCord {
                         }
                     }
                 }
-                // Hide or show the channel list (the server list stays).
-                let mut toggle_list = false;
-                if main {
-                    let hidden = self.prefs.window.hide_channel_list;
-                    // Set apart from the arrows and always on a tile, so it's easy to find.
-                    left += 6.0;
-                    let r = Rect::from_min_size(pos2(left, bar.center().y - 13.0), vec2(34.0, 26.0));
-                    left += 40.0;
-                    let b = ui.interact(r, egui::Id::new("title_channel_list"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    ui.painter().rect_filled(r, 6.0, if b.hovered() { t.bg_selected } else { t.bg_hover });
-                    let c = if b.hovered() || hidden { t.header_primary } else { t.text_normal };
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, if hidden { icon::PANE_OPEN } else { icon::PANE_CLOSE }, icon_font(17.0), c);
-                    toggle_list = b.on_hover_text(crate::i18n::tr(if hidden { "Show Channel List" } else { "Hide Channel List" })).clicked();
-                }
-                if toggle_list {
-                    self.toggle_channel_list();
-                }
                 if let Some(fwd) = nav {
                     self.navigate_history(fwd);
                 }

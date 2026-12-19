@@ -1969,9 +1969,11 @@ impl LiteCord {
     pub fn voice_mini_window_ui(&mut self, ctx: &egui::Context) {
         let Some(v) = self.voice.as_ref() else {
             self.voice_mini_open = false;
+            reset_mini_window_hwnd();
             return;
         };
         if !self.voice_mini_open {
+            reset_mini_window_hwnd();
             return;
         }
         let channel = v.channel;
@@ -2018,9 +2020,11 @@ impl LiteCord {
         let transparency = self.voice_ui.prefs.mini_window_transparency.clamp(0.0, 80.0);
         let bg_alpha = ((1.0 - transparency / 100.0) * 255.0).round() as u8;
         let bg_fill = Color32::from_rgba_unmultiplied(t.bg_floating.r(), t.bg_floating.g(), t.bg_floating.b(), bg_alpha);
-        let border_color = Color32::from_rgba_unmultiplied(t.border_subtle.r(), t.border_subtle.g(), t.border_subtle.b(), bg_alpha.max(60));
-        let visible_rows = members.len().clamp(1, 8) as f32;
-        let height = 16.0 + 26.0 + 6.0 + visible_rows * 28.0 + 6.0 + 18.0 + 6.0 + 32.0;
+        let border_color = Color32::from_rgba_unmultiplied(t.border_subtle.r(), t.border_subtle.g(), t.border_subtle.b(), bg_alpha.max(70));
+        let row_count = members.len().clamp(1, 8);
+        let list_h = row_count as f32 * 30.0 + row_count.saturating_sub(1) as f32 * 2.0;
+        // Exact sum with item_spacing = 0: 20 margins + 26 header + 8 gap + list_h + 8 gap + 20 slider + 8 gap + 32 buttons.
+        let height = 20.0 + 26.0 + 8.0 + list_h + 8.0 + 20.0 + 8.0 + 32.0;
         let mut builder = egui::ViewportBuilder::default()
             .with_title("LiteCord Voice")
             .with_decorations(false)
@@ -2028,7 +2032,7 @@ impl LiteCord {
             .with_always_on_top()
             .with_resizable(false)
             .with_taskbar(false)
-            .with_inner_size(vec2(244.0, height));
+            .with_inner_size(vec2(252.0, height));
         if let Some((x, y)) = saved_pos.filter(|(x, y)| x.is_finite() && y.is_finite()) {
             builder = builder.with_position(pos2(x, y));
         }
@@ -2042,12 +2046,13 @@ impl LiteCord {
         let mut new_transparency: Option<(f32, bool)> = None;
 
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("voice_mini_window"), builder, |vctx, _class| {
+            ensure_mini_window_transparent(!t.light);
             if vctx.input(|i| i.viewport().close_requested()) {
                 close = true;
             }
             if let Some(inner) = vctx.input(|i| i.viewport().inner_rect) {
-                if (inner.height() - height).abs() >= 2.0 {
-                    vctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(244.0, height)));
+                if (inner.height() - height).abs() >= 2.0 || (inner.width() - 252.0).abs() >= 2.0 {
+                    vctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(252.0, height)));
                 }
             }
             if !vctx.input(|i| i.pointer.any_down()) {
@@ -2059,13 +2064,14 @@ impl LiteCord {
                 }
             }
             egui::CentralPanel::default()
-                .frame(Frame::none().fill(bg_fill).rounding(10.0).stroke(Stroke::new(1.0_f32, border_color)).inner_margin(Margin::same(8.0)))
+                .frame(Frame::none().fill(bg_fill).rounding(10.0).stroke(Stroke::new(1.0_f32, border_color)).inner_margin(Margin::same(10.0)))
                 .show(vctx, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     // Draggable header: status dot + channel name + filter & close buttons.
                     let (hdr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-                    let close_rect = Rect::from_center_size(pos2(hdr.right() - 12.0, hdr.center().y), vec2(22.0, 22.0));
+                    let close_rect = Rect::from_center_size(pos2(hdr.right() - 11.0, hdr.center().y), vec2(22.0, 22.0));
                     let filter_rect = Rect::from_center_size(pos2(close_rect.left() - 15.0, hdr.center().y), vec2(22.0, 22.0));
-                    let drag_rect = Rect::from_min_max(hdr.min, pos2(filter_rect.left() - 4.0, hdr.max.y));
+                    let drag_rect = Rect::from_min_max(hdr.min, pos2(filter_rect.left() - 6.0, hdr.max.y));
                     let drag = ui.interact(drag_rect, egui::Id::new("mini_voice_drag"), Sense::drag());
                     if drag.drag_started() {
                         vctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -2115,24 +2121,24 @@ impl LiteCord {
                         close = true;
                     }
 
-                    ui.add_space(6.0);
-                    let list_h = visible_rows * 28.0;
-                    egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
                         if members.is_empty() {
-                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
                             ui.painter().text(r.center(), Align2::CENTER_CENTER, crate::i18n::tr("No one is speaking"), FontId::proportional(12.5), t.text_muted);
                         } else {
                             for (_uid, name, avatar, speaking, muted, deafened) in &members {
-                                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+                                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
                                 if *speaking {
-                                    ui.painter().rect_filled(row, 6.0, rgba(35, 165, 90, 32));
+                                    ui.painter().rect_filled(row, 6.0, rgba(35, 165, 90, 38));
                                 }
-                                let av = Rect::from_center_size(pos2(row.left() + 14.0, row.center().y), vec2(20.0, 20.0));
+                                let av = Rect::from_center_size(pos2(row.left() + 15.0, row.center().y), vec2(22.0, 22.0));
                                 crate::ui::paint_avatar(ui, av, avatar.clone(), name);
                                 if *speaking {
                                     crate::ui::avatar_stroke(ui.painter(), av, 1.5, Stroke::new(2.0_f32, VOICE_GREEN));
                                 }
-                                let mut right = row.right() - 4.0;
+                                let mut right = row.right() - 6.0;
                                 if *deafened {
                                     ui.painter().text(pos2(right - 8.0, row.center().y), Align2::CENTER_CENTER, crate::style::icon::DEAFENED, icon_font(13.0), VOICE_RED);
                                     right -= 18.0;
@@ -2141,7 +2147,7 @@ impl LiteCord {
                                     ui.painter().text(pos2(right - 8.0, row.center().y), Align2::CENTER_CENTER, crate::style::icon::MIC_OFF, icon_font(13.0), VOICE_RED);
                                     right -= 18.0;
                                 }
-                                let name_rect = Rect::from_min_max(pos2(av.right() + 8.0, row.top()), pos2(right, row.bottom()));
+                                let name_rect = Rect::from_min_max(pos2(av.right() + 9.0, row.top()), pos2(right, row.bottom()));
                                 ui.painter_at(name_rect).text(
                                     pos2(name_rect.left(), name_rect.center().y),
                                     Align2::LEFT_CENTER,
@@ -2153,13 +2159,13 @@ impl LiteCord {
                         }
                     });
 
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     // Inline transparency slider (0% solid .. 80% transparent).
-                    let (trow, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+                    let (trow, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                     let label_w = 34.0;
                     let srect = Rect::from_min_max(trow.min, pos2(trow.right() - label_w, trow.max.y));
                     let sresp = ui.interact(srect, egui::Id::new("mini_voice_transparency"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    let track = Rect::from_min_max(pos2(srect.left() + 4.0, srect.center().y - 2.0), pos2(srect.right() - 4.0, srect.center().y + 2.0));
+                    let track = Rect::from_min_max(pos2(srect.left() + 5.0, srect.center().y - 2.0), pos2(srect.right() - 5.0, srect.center().y + 2.0));
                     let mut tr_val = transparency;
                     if let Some(p) = sresp.interact_pointer_pos().filter(|_| sresp.dragged() || sresp.is_pointer_button_down_on() || sresp.clicked()) {
                         tr_val = (((p.x - track.left()) / track.width()).clamp(0.0, 1.0) * 80.0).round();
@@ -2172,10 +2178,10 @@ impl LiteCord {
                     ui.painter().rect_filled(track, 2.0, rgba(255, 255, 255, 45));
                     ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(kx, track.bottom())), 2.0, t.accent);
                     ui.painter().circle_filled(pos2(kx, track.center().y), 5.0, Color32::WHITE);
-                    ui.painter().text(pos2(trow.right(), trow.center().y), Align2::RIGHT_CENTER, format!("{tr_val:.0}%"), FontId::proportional(11.0), t.text_muted);
+                    ui.painter().text(pos2(trow.right() - 2.0, trow.center().y), Align2::RIGHT_CENTER, format!("{tr_val:.0}%"), FontId::proportional(11.0), t.text_muted);
                     sresp.on_hover_text(crate::i18n::tr("Background transparency"));
 
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
                     let bw = (bar.width() - 12.0) / 3.0;
                     let btns = [
@@ -2262,6 +2268,35 @@ impl LiteCord {
 fn select_mini_members(me: Option<Id>, channel_users: &[Id], speaking: &HashSet<u64>, only_speaking: bool) -> Vec<Id> {
     let others = channel_users.iter().copied().filter(move |u| Some(*u) != me);
     me.into_iter().chain(others).filter(|u| !only_speaking || speaking.contains(&u.0)).collect()
+}
+
+#[cfg(windows)]
+static MINI_WINDOW_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+fn reset_mini_window_hwnd() {
+    #[cfg(windows)]
+    MINI_WINDOW_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Enable DWM per-pixel alpha on Windows for the "LiteCord Voice" child viewport
+/// (without it, transparent OpenGL backgrounds blend over opaque black).
+fn ensure_mini_window_transparent(dark: bool) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+        if MINI_WINDOW_HWND.load(Relaxed) != 0 {
+            return;
+        }
+        let title: Vec<u16> = "LiteCord Voice\0".encode_utf16().collect();
+        let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) } as isize;
+        if hwnd != 0 {
+            MINI_WINDOW_HWND.store(hwnd, Relaxed);
+            crate::backdrop::set(hwnd, true, dark, true, crate::features::GlassBlur::Off);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = dark;
 }
 
 /// Ping over the last five minutes: a green line with a soft fill, ms on the

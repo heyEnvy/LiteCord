@@ -1303,9 +1303,13 @@ impl LiteCord {
             if page == GifPage::Favourites {
                 search_field(&mut sui, t, &mut p.favourites_search, "Search Favourites", "gif_favourites", focus);
             } else {
-                let (_, changed) = search_field(&mut sui, t, &mut g.search, "Search Tenor", "gifs", focus);
-                if changed {
+                let (changed, enter) = search_field(&mut sui, t, &mut g.search, "Search Tenor", "gifs", focus);
+                if enter {
+                    g.edited = Some(Instant::now().checked_sub(Duration::from_millis(250)).unwrap_or_else(Instant::now));
+                    ui.ctx().request_repaint();
+                } else if changed {
                     g.edited = Some(Instant::now());
+                    ui.ctx().request_repaint_after(Duration::from_millis(260));
                 }
             }
 

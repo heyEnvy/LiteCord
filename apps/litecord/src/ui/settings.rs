@@ -2446,10 +2446,11 @@ impl LiteCord {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
             // (A server's own list starts at the plain colours: "your Discord theme" is
             // what everywhere else uses.)
-            if own_key.is_none() && color_swatch(ui, t, account.as_ref(), plain, choice.is_none(), "Your Discord theme").clicked() {
+            if own_key.is_none() && account.is_some() && color_swatch(ui, t, account.as_ref(), plain, choice.is_none(), "Your Discord theme").clicked() {
                 new_choice = Some(None);
             }
-            if color_swatch(ui, t, None, plain, choice.as_deref() == Some("none"), "Default colours (no gradient)").clicked() {
+            let default_selected = choice.as_deref() == Some("none") || (own_key.is_none() && account.is_none() && choice.is_none());
+            if color_swatch(ui, t, None, plain, default_selected, "Default colours (no gradient)").clicked() {
                 new_choice = Some(Some("none".into()));
             }
             for p in crate::style::GRADIENT_PRESETS {
@@ -2463,6 +2464,19 @@ impl LiteCord {
             if rgb_swatch(ui, t, choice.as_deref() == Some(crate::rgb::CHOICE)).clicked() {
                 new_choice = Some(Some(crate::rgb::CHOICE.into()));
             }
+        });
+        ui.add_space(10.0);
+        let custom = choice.as_deref().and_then(|s| s.strip_prefix("custom:")).and_then(crate::style::parse_hex);
+        let mut rgb = custom.map_or([t.accent.r(), t.accent.g(), t.accent.b()], |c| [c.r(), c.g(), c.b()]);
+        ui.horizontal(|ui| {
+            ui.set_height(36.0);
+            ui.label(RichText::new(crate::i18n::tr("Custom colour")).font(crate::style::medium(16.0)).color(t.header_primary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().interact_size = vec2(56.0, 32.0);
+                if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                    new_choice = Some(Some(format!("custom:#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])));
+                }
+            });
         });
         if own_key.is_some() && choice.is_some() {
             ui.add_space(8.0);

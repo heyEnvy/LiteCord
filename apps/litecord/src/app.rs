@@ -4068,6 +4068,8 @@ impl LiteCord {
                 } else if choice.as_deref() == Some(crate::rgb::CHOICE) {
                     let phase = self.rgb.phase();
                     self.theme = self.theme.clone().with_turning_theme(&crate::rgb::gradient(phase), crate::rgb::accent(phase), crate::rgb::ANGLE, crate::rgb::BASE_MIX);
+                } else if let Some(c) = choice.as_deref().and_then(|s| s.strip_prefix("custom:")).and_then(crate::style::parse_hex) {
+                    self.theme = self.theme.clone().with_client_theme(&[c], 0.0, 85.0);
                 } else if choice.is_none() && !colors.is_empty() {
                     // (Without a base mix in the settings: 85, what Discord gives this theme.)
                     self.theme = self.theme.clone().with_client_theme(&colors, self.client_theme.angle, self.client_theme.base_mix.unwrap_or(85.0));
