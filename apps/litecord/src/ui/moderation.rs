@@ -71,6 +71,12 @@ pub struct ModState {
     fetched: HashSet<(Id, Id)>,
 }
 
+impl ModState {
+    pub(super) fn close_menu(&mut self) {
+        self.menu = None;
+    }
+}
+
 struct Menu {
     guild: Option<Id>,
     /// Group DM channel when `guild` is `None`.
@@ -102,7 +108,7 @@ enum Dialog {
 /// A request in flight and what its answer changes.
 enum Op {
     /// The member's roles and timeout, for the menu.
-    Fetch { guild: Id },
+    Fetch { guild: Id, user: Id },
     Nick { guild: Id, user: Id },
     /// A role given or taken (already shown; put back if it fails).
     Role { guild: Id, user: Id, role: Id, add: bool },
@@ -408,19 +414,29 @@ impl LiteCord {
             {
                 // Their roles decide what you may do; the timeout, which row shows.
                 self.moderation.fetched.insert(key);
-                self.mod_send(Op::Fetch { guild }, Method::GET, format!("/guilds/{guild}/members/{}", user.id), None, "");
+                self.mod_send(Op::Fetch { guild, user: user.id }, Method::GET, format!("/guilds/{guild}/members/{}", user.id), None, "");
             }
         }
-        self.context_menu = None;
-        self.voice_ui.menu = None;
+        self.close_other_menus();
         self.moderation.menu = Some(Menu { guild: Some(guild), channel: None, user, pos, opened: self.ctx.cumulative_pass_nr(), sub: None });
     }
 
     /// Open the member menu for `user` in a group DM (`channel`) at `pos`.
     pub fn open_group_member_menu(&mut self, channel: Id, user: User, pos: Pos2) {
+        self.close_other_menus();
+        self.moderation.menu = Some(Menu { guild: None, channel: Some(channel), user, pos, opened: self.ctx.cumulative_pass_nr(), sub: None });
+    }
+
+    fn close_other_menus(&mut self) {
         self.context_menu = None;
         self.voice_ui.menu = None;
-        self.moderation.menu = Some(Menu { guild: None, channel: Some(channel), user, pos, opened: self.ctx.cumulative_pass_nr(), sub: None });
+        self.channel_menu = None;
+        self.guild_menu = None;
+        self.dm_menu = None;
+        self.folder_menu = None;
+        self.friend_menu = None;
+        self.server_menu = None;
+        self.channel_list_menu = None;
     }
 
     /// Chat: a right-click on a server message's author (avatar or name)
@@ -475,7 +491,7 @@ impl LiteCord {
 
     fn mod_done(&mut self, op: Op, v: Value) {
         match op {
-            Op::Fetch { guild } => self.mod_remember(guild, &v),
+            Op::Fetch { guild, .. } => self.mod_remember(guild, &v),
             Op::Nick { guild, user } => {
                 if v.get("user").is_some() {
                     self.store.remember_member(guild, &v);
@@ -533,7 +549,8 @@ impl LiteCord {
 
     fn mod_failed(&mut self, op: Op, e: String) {
         let what = match op {
-            Op::Fetch { .. } => {
+            Op::Fetch { guild, user } => {
+                self.moderation.fetched.remove(&(guild, user));
                 log::debug!("member lookup failed: {e}");
                 return;
             }
@@ -770,6 +787,9 @@ impl LiteCord {
                     if has(permissions::MOVE_MEMBERS) || is_me {
                         rows.item(ui, None, "Disconnect", true, Pick::Disconnect);
                     }
+                } else if in_my_call && is_me {
+                    rows.group();
+                    rows.item(ui, None, "Disconnect", true, Pick::Disconnect);
                 }
                 rows.group();
                 if can_timeout {
@@ -886,7 +906,7 @@ impl LiteCord {
         let uid = user.id;
         let member = |g: Id| format!("/guilds/{g}/members/{uid}");
         match pick {
-            Pick::Profile => self.open_profile(user, guild, pos),
+            Pick::Profile => self.open_profile_focus(user, guild, pos),
             Pick::Mention => {
                 // Into the chat you're looking at, like the voice menu's.
                 if let Some(ch) = self.current_channel {

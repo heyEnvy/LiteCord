@@ -54,6 +54,7 @@ impl LiteCord {
         self.folder_menu = None;
         self.dm_menu = None;
         self.channel_list_menu = None;
+        self.moderation.close_menu();
         self.channel_menu = Some((channel, at, self.ctx.cumulative_pass_nr()));
         self.ctx.data_mut(|d| d.remove::<Vec<usize>>(sub_path_id()));
     }

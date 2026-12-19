@@ -852,9 +852,7 @@ fn masonry(ui: &mut Ui, t: &Theme, salt: &str, tiles: &[Tile], favs: Option<&Fre
             let resp = ui.interact(rect, ui.id().with(("gif_tile", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let hot = resp.hovered();
             ui.painter().rect_filled(rect, 6.0, overlay(0.06));
-            if tile.still.ends_with(POSTER) {
-                played.push(tile.still.clone());
-            }
+            played.push(tile.still.clone());
             let mut play = autoplay;
             if hot {
                 any_hot = true;
@@ -864,7 +862,7 @@ fn masonry(ui: &mut Ui, t: &Theme, salt: &str, tiles: &[Tile], favs: Option<&Fre
                 if now - rest.1 >= HOVER_SETTLE {
                     play = true;
                 } else if !autoplay {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(HOVER_SETTLE));
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((HOVER_SETTLE - (now - rest.1)).max(0.01)));
                 }
             }
             let frame = if play { tile_frame(ui, rect, &tile.moving, scrolling, played) } else { None };
@@ -954,9 +952,7 @@ fn gif_home(ui: &mut Ui, t: &Theme, fav_bg: Option<(String, String)>, trending_b
                 _ => (cats[i - 2].0.as_str(), Some((poster(&cats[i - 2].1), format!("{}#anim", cats[i - 2].1)))),
             };
             if let Some((still, moving)) = bg {
-                if still.ends_with(POSTER) {
-                    played.push(still.clone());
-                }
+                played.push(still.clone());
                 // (Cropped to fill the tile: decoded as wide as the tile, at least.)
                 let cover = Rect::from_min_size(rect.min, vec2(rect.width(), rect.width().max(rect.height())));
                 let frame = if autoplay { tile_frame(ui, cover, &moving, scrolling, played) } else { None };

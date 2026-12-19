@@ -630,6 +630,11 @@ impl VoiceUi {
     /// Apply and save.
     pub fn changed(&self) {
         self.apply();
+        self.save_voice_prefs();
+    }
+
+    /// Save preferences to `voice.json` without re-applying audio/hotkey settings.
+    pub fn save_voice_prefs(&self) {
         let Some(path) = Self::path() else { return };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -1308,6 +1313,20 @@ impl LiteCord {
         }
     }
 
+    fn clear_call_state(&mut self) {
+        self.end_streams();
+        self.stop_camera();
+        self.camera.focused = None;
+        if self.camera.fullscreen {
+            self.camera.fullscreen = false;
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+        if self.voice_mini_open {
+            self.voice_mini_open = false;
+            reset_mini_window_hwnd();
+        }
+    }
+
     pub fn leave_voice(&mut self) {
         // The Noise Suppression popout and its mic test go with the call
         // (you stay deafened if the test deafened you, as in Discord).
@@ -1318,7 +1337,7 @@ impl LiteCord {
         }
         self.ring_when_connected = None;
         self.camera_when_connected = None;
-        self.end_streams();
+        self.clear_call_state();
         let Some(v) = self.voice.take() else { return };
         if crate::diagnostics::dev_var_os("LITECORD_DEV_CALL").is_some() {
             return;
@@ -1389,6 +1408,7 @@ impl LiteCord {
                             log::info!("voice: joined on another device; leaving here");
                             self.backend.send(Command::VoiceDisconnect);
                             self.voice = None;
+                            self.clear_call_state();
                             self.toast(crate::i18n::tr("You joined voice on another device."), false);
                         }
                         return;
@@ -1405,6 +1425,7 @@ impl LiteCord {
                     OwnState::Gone => {
                         self.backend.send(Command::VoiceDisconnect);
                         self.voice = None;
+                        self.clear_call_state();
                         self.voice_cue(crate::audio::Cue::Leave);
                         return;
                     }
@@ -1681,6 +1702,7 @@ impl LiteCord {
                     Some(r) if r.contains("disconnected this device") => {
                         let channel = v.channel;
                         self.voice = None;
+                        self.clear_call_state();
                         self.voice_cue(crate::audio::Cue::Leave);
                         self.toast(crate::i18n::trf("Voice disconnected: {r}", &[("r", &r)]), true);
                         let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
@@ -1870,6 +1892,9 @@ impl LiteCord {
         ui.painter().text(mini.center(), Align2::CENTER_CENTER, crate::style::icon::OPEN_EXTERNAL, icon_font(16.0), t.header_primary);
         if mr.on_hover_text(mini_tip).clicked() {
             self.voice_mini_open = !self.voice_mini_open;
+            if !self.voice_mini_open {
+                reset_mini_window_hwnd();
+            }
         }
         if share_clicked {
             // Watching streams: Discord's menu with "Stop Watching — name" for each.
@@ -2033,7 +2058,7 @@ impl LiteCord {
             .with_resizable(false)
             .with_taskbar(false)
             .with_inner_size(vec2(252.0, height));
-        if let Some((x, y)) = saved_pos.filter(|(x, y)| x.is_finite() && y.is_finite()) {
+        if let Some((x, y)) = saved_pos.filter(|(x, y)| x.is_finite() && y.is_finite() && *x > -10000.0 && *y > -10000.0) {
             builder = builder.with_position(pos2(x, y));
         }
 
@@ -2057,9 +2082,12 @@ impl LiteCord {
             }
             if !vctx.input(|i| i.pointer.any_down()) {
                 if let Some(outer) = vctx.input(|i| i.viewport().outer_rect) {
-                    let pos = (outer.min.x.round(), outer.min.y.round());
-                    if saved_pos.is_none_or(|(sx, sy)| (sx - pos.0).abs() >= 1.0 || (sy - pos.1).abs() >= 1.0) {
-                        new_pos = Some(pos);
+                    let p = outer.min;
+                    if p.x.is_finite() && p.y.is_finite() && p.x > -10000.0 && p.y > -10000.0 {
+                        let pos = (p.x.round(), p.y.round());
+                        if saved_pos.is_none_or(|(sx, sy)| (sx - pos.0).abs() >= 1.0 || (sy - pos.1).abs() >= 1.0) {
+                            new_pos = Some(pos);
+                        }
                     }
                 }
             }
@@ -2236,7 +2264,7 @@ impl LiteCord {
 
         if let Some(pos) = new_pos {
             self.voice_ui.prefs.mini_window_pos = Some(pos);
-            self.voice_ui.changed();
+            self.voice_ui.save_voice_prefs();
         }
         if let Some((tr_val, save)) = new_transparency {
             self.voice_ui.prefs.mini_window_transparency = tr_val;
@@ -2256,9 +2284,11 @@ impl LiteCord {
         }
         if disconnect {
             self.voice_mini_open = false;
+            reset_mini_window_hwnd();
             self.leave_voice();
         } else if close {
             self.voice_mini_open = false;
+            reset_mini_window_hwnd();
         }
     }
 }
@@ -2272,10 +2302,15 @@ fn select_mini_members(me: Option<Id>, channel_users: &[Id], speaking: &HashSet<
 
 #[cfg(windows)]
 static MINI_WINDOW_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+#[cfg(windows)]
+static MINI_WINDOW_DARK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 fn reset_mini_window_hwnd() {
     #[cfg(windows)]
-    MINI_WINDOW_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
+    {
+        MINI_WINDOW_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
+        MINI_WINDOW_DARK.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Enable DWM per-pixel alpha on Windows for the "LiteCord Voice" child viewport
@@ -2285,13 +2320,18 @@ fn ensure_mini_window_transparent(dark: bool) {
     {
         use std::sync::atomic::Ordering::Relaxed;
         use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
-        if MINI_WINDOW_HWND.load(Relaxed) != 0 {
-            return;
+        let want_dark: u8 = if dark { 2 } else { 1 };
+        let mut hwnd = MINI_WINDOW_HWND.load(Relaxed);
+        if hwnd == 0 {
+            let title: Vec<u16> = "LiteCord Voice\0".encode_utf16().collect();
+            hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) } as isize;
+            if hwnd != 0 {
+                MINI_WINDOW_HWND.store(hwnd, Relaxed);
+                MINI_WINDOW_DARK.store(0, Relaxed);
+            }
         }
-        let title: Vec<u16> = "LiteCord Voice\0".encode_utf16().collect();
-        let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) } as isize;
-        if hwnd != 0 {
-            MINI_WINDOW_HWND.store(hwnd, Relaxed);
+        if hwnd != 0 && MINI_WINDOW_DARK.load(Relaxed) != want_dark {
+            MINI_WINDOW_DARK.store(want_dark, Relaxed);
             crate::backdrop::set(hwnd, true, dark, true, crate::features::GlassBlur::Off);
         }
     }

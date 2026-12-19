@@ -4,7 +4,7 @@
 
 use super::Locale;
 
-pub(super) const LOCALES: [Locale; 32] = [
+pub(super) static LOCALES: [Locale; 32] = [
     Locale {
         tag: "bg",
         hour12: false,

@@ -2467,7 +2467,13 @@ impl LiteCord {
         });
         ui.add_space(10.0);
         let custom = choice.as_deref().and_then(|s| s.strip_prefix("custom:")).and_then(crate::style::parse_hex);
-        let mut rgb = custom.map_or([t.accent.r(), t.accent.g(), t.accent.b()], |c| [c.r(), c.g(), c.b()]);
+        let fallback_rgb = if choice.as_deref() == Some(crate::rgb::CHOICE) {
+            [88, 101, 242]
+        } else {
+            [t.accent.r(), t.accent.g(), t.accent.b()]
+        };
+        let mut rgb = custom.map_or(fallback_rgb, |c| [c.r(), c.g(), c.b()]);
+        let mut custom_picked = false;
         ui.horizontal(|ui| {
             ui.set_height(36.0);
             ui.label(RichText::new(crate::i18n::tr("Custom colour")).font(crate::style::medium(16.0)).color(t.header_primary));
@@ -2475,6 +2481,7 @@ impl LiteCord {
                 ui.spacing_mut().interact_size = vec2(56.0, 32.0);
                 if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
                     new_choice = Some(Some(format!("custom:#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])));
+                    custom_picked = true;
                 }
             });
         });
@@ -2484,6 +2491,8 @@ impl LiteCord {
                 new_choice = Some(None);
             }
         }
+        let custom_dirty_id = egui::Id::new("custom_colour_dirty");
+        let dragging = ui.ctx().input(|i| i.pointer.any_down());
         if let Some(c) = new_choice {
             match (own_key, c) {
                 (Some(k), Some(v)) => {
@@ -2494,8 +2503,16 @@ impl LiteCord {
                 }
                 (None, c) => self.prefs.appearance.theme_color = c,
             }
-            crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
+            if custom_picked && dragging {
+                ui.data_mut(|d| d.insert_temp(custom_dirty_id, true));
+            } else {
+                ui.data_mut(|d| d.remove::<bool>(custom_dirty_id));
+                crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
+            }
             self.apply_theme();
+        } else if !dragging && ui.data(|d| d.get_temp::<bool>(custom_dirty_id)).unwrap_or(false) {
+            ui.data_mut(|d| d.remove::<bool>(custom_dirty_id));
+            crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
         }
         ui.add_space(16.0);
         if let Some(v) = toggle_row(ui, t, "Sync theme across my devices", "A theme you pick here is saved to your Discord account, so your other Discord apps switch too.", self.prefs.appearance.sync_theme) {
@@ -2576,7 +2593,7 @@ impl LiteCord {
             self.apply_theme();
         }
         if picked.transparency_moved {
-            self.theme.glass_clear = (self.prefs.appearance.glass_transparency / 100.0).clamp(0.0, 1.0);
+            self.theme.glass_clear = self.glass_clear();
         }
         // (The window follows on the next frame, see `sync_backdrop`.)
         if picked.magnify_moved {
@@ -2778,6 +2795,7 @@ impl LiteCord {
             (2, _) | (3, 1 | 2) => 2,
             _ => 0,
         };
+        let mut color_picked = false;
         if colors > 0 {
             ui.horizontal(|ui| {
                 ui.set_height(36.0);
@@ -2786,14 +2804,22 @@ impl LiteCord {
                     ui.spacing_mut().interact_size = vec2(56.0, 32.0);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if colors == 2 {
-                        changed |= egui::color_picker::color_edit_button_srgb(ui, &mut self.prefs.typing_fx.typing_color_b).changed();
+                        color_picked |= egui::color_picker::color_edit_button_srgb(ui, &mut self.prefs.typing_fx.typing_color_b).changed();
                     }
-                    changed |= egui::color_picker::color_edit_button_srgb(ui, &mut self.prefs.typing_fx.typing_color_a).changed();
+                    color_picked |= egui::color_picker::color_edit_button_srgb(ui, &mut self.prefs.typing_fx.typing_color_a).changed();
                 });
             });
             ui.add_space(16.0);
         }
-        if changed {
+        let dirty_id = egui::Id::new("typing_colour_dirty");
+        let dragging = ui.ctx().input(|i| i.pointer.any_down());
+        if changed || (color_picked && !dragging) {
+            ui.data_mut(|d| d.remove::<bool>(dirty_id));
+            self.save_prefs();
+        } else if color_picked {
+            ui.data_mut(|d| d.insert_temp(dirty_id, true));
+        } else if !dragging && ui.data(|d| d.get_temp::<bool>(dirty_id)).unwrap_or(false) {
+            ui.data_mut(|d| d.remove::<bool>(dirty_id));
             self.save_prefs();
         }
         if crate::ui::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed) && (style.anim != 0 || style.color == 3) {
@@ -2809,6 +2835,7 @@ impl LiteCord {
             self.prefs.appearance.glass_auto_contrast = v;
             changed = true;
         }
+        let mut color_picked = false;
         let a = &mut self.prefs.appearance;
         for (label, value) in [("Text colour", &mut a.glass_text_color), ("Grey text colour", &mut a.glass_grey_text_color)] {
             ui.horizontal(|ui| {
@@ -2822,7 +2849,7 @@ impl LiteCord {
                     let mut rgb = value.unwrap_or([shown.r(), shown.g(), shown.b()]);
                     if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
                         *value = Some(rgb);
-                        changed = true;
+                        color_picked = true;
                     }
                     if value.is_some() && ui.add(egui::Button::new(crate::i18n::tr("Reset"))).clicked() {
                         *value = None;
@@ -2832,9 +2859,19 @@ impl LiteCord {
             });
         }
         note(ui, t, "Your colours win over Auto contrast. They only apply while the panels are see-through.");
-        if changed {
-            self.save_prefs();
+        let dirty_id = egui::Id::new("glass_colour_dirty");
+        let dragging = ui.ctx().input(|i| i.pointer.any_down());
+        if changed || color_picked {
+            if changed || !dragging {
+                ui.data_mut(|d| d.remove::<bool>(dirty_id));
+                self.save_prefs();
+            } else {
+                ui.data_mut(|d| d.insert_temp(dirty_id, true));
+            }
             self.apply_theme();
+        } else if !dragging && ui.data(|d| d.get_temp::<bool>(dirty_id)).unwrap_or(false) {
+            ui.data_mut(|d| d.remove::<bool>(dirty_id));
+            self.save_prefs();
         }
     }
 
@@ -3441,8 +3478,15 @@ impl LiteCord {
         let devices = self.camera_devices(&ctx);
         let listing = self.camera_listing();
         let chosen = self.voice_ui.prefs.camera_device.clone();
-        let current = chosen.as_ref().and_then(|id| devices.iter().position(|d| &d.id == id)).unwrap_or(0);
-        let mut names: Vec<String> = devices.iter().map(|d| d.name.clone()).collect();
+        let matched = chosen.as_ref().and_then(|id| devices.iter().position(|d| &d.id == id));
+        let missing_saved = chosen.is_some() && matched.is_none() && !devices.is_empty();
+        let current = if missing_saved { 0 } else { matched.unwrap_or(0) };
+        let mut names: Vec<String> = Vec::with_capacity(devices.len() + usize::from(missing_saved));
+        if missing_saved {
+            let label = self.voice_ui.prefs.camera_device_name.as_deref().unwrap_or("Previous camera");
+            names.push(format!("{label} (disconnected)"));
+        }
+        names.extend(devices.iter().map(|d| d.name.clone()));
         if names.is_empty() {
             names.push(if listing { crate::i18n::tr("Looking for cameras…").to_string() } else { crate::i18n::tr("No camera found").to_string() });
         }
@@ -3451,7 +3495,8 @@ impl LiteCord {
         }
         let options: Vec<&str> = names.iter().map(String::as_str).collect();
         if let Some(i) = choice_row(ui, t, "camera_device", "Camera", "The camera LiteCord turns on in a call (the camera button in the call's controls).", &options, current) {
-            if let Some(d) = devices.get(i) {
+            let dev_idx = if missing_saved { i.checked_sub(1) } else { Some(i) };
+            if let Some(d) = dev_idx.and_then(|idx| devices.get(idx)) {
                 self.voice_ui.prefs.camera_device = Some(d.id.clone());
                 self.voice_ui.prefs.camera_device_name = Some(d.name.clone());
                 self.voice_ui.changed();
@@ -4312,6 +4357,17 @@ impl LiteCord {
         ui.label(crate::i18n::tr("A native Discord client written in Rust with egui. No Electron, no web runtime."));
         ui.add_space(8.0);
         ui.label(crate::i18n::tr("LiteMods is LiteCord's mod system, inspired by Vencord. Turn its plugins on and off under LiteMods Plugins."));
+        if let Some(updater) = self.updater.as_mut() {
+            ui.add_space(16.0);
+            let (title, desc) = if updater.installs() {
+                ("Automatic updates", "Check GitHub for signed LiteCord releases and install them for the next restart.")
+            } else {
+                ("Check for new versions", "Ask GitHub whether a newer LiteCord release is out and show a notice when one is.")
+            };
+            if let Some(v) = toggle_row(ui, t, title, desc, updater.enabled()) {
+                updater.set_enabled(v);
+            }
+        }
         ui.add_space(12.0);
         ui.label(
             RichText::new(crate::i18n::tr("Unofficial and not endorsed by Discord. Third-party clients are against Discord's Terms of Service; use at your own risk.")).color(t.text_muted),

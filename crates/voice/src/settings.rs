@@ -218,13 +218,14 @@ static CAMERA_ADJUSTMENTS: Mutex<CameraAdjustments> = Mutex::new(CameraAdjustmen
 
 /// Update live camera adjustments (flip, brightness, exposure, contrast, saturation).
 pub fn set_camera_adjustments(adj: CameraAdjustments) {
+    let clamp = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
     let mut g = CAMERA_ADJUSTMENTS.lock().unwrap_or_else(|e| e.into_inner());
     *g = CameraAdjustments {
         flip_horizontal: adj.flip_horizontal,
-        brightness: adj.brightness.clamp(-1.0, 1.0),
-        exposure: adj.exposure.clamp(-1.0, 1.0),
-        contrast: adj.contrast.clamp(-1.0, 1.0),
-        saturation: adj.saturation.clamp(-1.0, 1.0),
+        brightness: clamp(adj.brightness),
+        exposure: clamp(adj.exposure),
+        contrast: clamp(adj.contrast),
+        saturation: clamp(adj.saturation),
     };
 }
 
@@ -702,6 +703,25 @@ mod tests {
         assert_eq!(device_revision(), revision);
         assert_eq!(output_gain(), 1.5);
         set_audio_settings(&AudioSettings::default());
+    }
+
+    #[test]
+    fn camera_adjustments_sanitize_non_finite_values() {
+        let _serial = test_serial();
+        set_camera_adjustments(CameraAdjustments {
+            flip_horizontal: true,
+            brightness: f32::NAN,
+            exposure: f32::INFINITY,
+            contrast: f32::NEG_INFINITY,
+            saturation: 2.5,
+        });
+        let now = camera_adjustments();
+        set_camera_adjustments(CameraAdjustments::default());
+        assert!(now.flip_horizontal);
+        assert_eq!(now.brightness, 0.0);
+        assert_eq!(now.exposure, 0.0);
+        assert_eq!(now.contrast, 0.0);
+        assert_eq!(now.saturation, 1.0);
     }
 
     #[test]

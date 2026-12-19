@@ -4062,8 +4062,14 @@ impl LiteCord {
                 };
                 let colors: Vec<egui::Color32> = self.client_theme.colors.iter().filter_map(|c| crate::style::parse_hex(c)).collect();
                 if let Some(p) = preset {
-                    // Light presets use Discord's light theme.
-                    let base = if p.light { "light" } else { base.as_str() };
+                    // Light presets use Discord's light theme; dark presets never mix over light.
+                    let base = if p.light {
+                        "light"
+                    } else if base == "light" {
+                        "dark"
+                    } else {
+                        base.as_str()
+                    };
                     self.theme = Theme::preset(base).with_preset(p);
                 } else if choice.as_deref() == Some(crate::rgb::CHOICE) {
                     let phase = self.rgb.phase();
@@ -4354,7 +4360,7 @@ impl LiteCord {
     /// half that over a theme's picture, which needs more cover than the
     /// system's blurred backdrop for text to stay readable (themes lay about
     /// 80 % over theirs).
-    fn glass_clear(&self) -> f32 {
+    pub(crate) fn glass_clear(&self) -> f32 {
         let clear = (self.prefs.appearance.glass_transparency / 100.0).clamp(0.0, 1.0);
         if self.picture_shown && self.theme.picture.is_some() { clear * 0.5 } else { clear }
     }
@@ -5204,8 +5210,7 @@ impl eframe::App for LiteCord {
         self.picture_error = picture.and_then(Result::err);
         if shown != self.picture_shown {
             self.picture_shown = shown;
-            self.theme.glass = self.see_through || shown;
-            self.theme.glass_clear = self.glass_clear();
+            self.apply_theme();
         }
         if self.theme.gradient.is_some() && !self.theme.glass {
             let t = self.theme.clone();

@@ -439,7 +439,10 @@ fn install_dmg(file: &Path, app: &Path, version: &str) -> Result<(), String> {
             let _ = std::fs::remove_dir_all(&staged);
             return Err(unpack_failed(&s));
         }
-        Err(e) => return Err(unpack_failed(&e)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staged);
+            return Err(unpack_failed(&e));
+        }
     }
     swap_app(&staged, app).map_err(|e| {
         let _ = std::fs::remove_dir_all(&staged);

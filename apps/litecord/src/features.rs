@@ -1031,7 +1031,7 @@ pub fn save_prefs(dir: Option<&Path>, prefs: &LocalPrefs) {
     let _ = std::fs::create_dir_all(d);
     if let Ok(s) = serde_json::to_string_pretty(&merged) {
         // Written whole then renamed, so a crash never leaves half a file.
-        let tmp = f.with_extension("json.tmp");
+        let tmp = d.join(format!("prefs.{}.json.tmp", std::process::id()));
         if std::fs::write(&tmp, s).is_ok() && std::fs::rename(&tmp, &f).is_ok() {
             *seen = Some(now);
         }
@@ -1923,6 +1923,11 @@ impl LiteCord {
             self.profile = None;
             return;
         }
+        self.open_profile_focus(user, guild, pos);
+    }
+
+    /// Open (or reposition) a user's profile popout without toggling it closed.
+    pub fn open_profile_focus(&mut self, user: User, guild: Option<Id>, pos: Pos2) {
         if self.profiles.get(&(user.id, guild)).is_none_or(|r| r.is_err()) {
             self.backend.send(Command::FetchProfile { user: user.id, guild });
         }

@@ -134,11 +134,22 @@ pub(super) fn page_chat(ctx: &egui::Context, ch: Id, pages: f32) {
 /// Bopomofo IME) pass that Enter on in the frame they commit it. Call once a
 /// frame; it follows the composition from frame to frame.
 fn ime_holds_enter(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    let frame_id = egui::Id::new("ime_held_frame");
+    if let Some((at, held)) = ctx.data(|d| d.get_temp::<(u64, bool)>(frame_id)) {
+        if at == pass {
+            return held;
+        }
+    }
     let id = egui::Id::new("ime_composing");
     let was = ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
     let (now, committed) = ime_step(was, &ctx.input(|i| i.events.clone()));
-    ctx.data_mut(|d| d.insert_temp(id, now));
-    was || now || committed
+    let held = was || now || committed;
+    ctx.data_mut(|d| {
+        d.insert_temp(id, now);
+        d.insert_temp(frame_id, (pass, held));
+    });
+    held
 }
 
 /// `ime_holds_enter`'s bookkeeping: whether a composition is still going
@@ -371,7 +382,7 @@ fn paint_rtl_selection(ui: &Ui, slot: egui::layers::ShapeIdx, out: &egui::text_e
 
 /// Message-box layout: normal text, and for each emoji an invisible run one
 /// picture wide (the picture is painted on top by [`paint_composer_emoji`]).
-fn composer_layout(ui: &Ui, text: &str, font: FontId, color: Color32, wrap: f32) -> egui::text::LayoutJob {
+fn composer_layout(ui: &Ui, text: &str, spans: &[(usize, usize, String)], font: FontId, color: Color32, wrap: f32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = wrap;
     let normal = egui::TextFormat::simple(font.clone(), color);
@@ -383,7 +394,6 @@ fn composer_layout(ui: &Ui, text: &str, font: FontId, color: Color32, wrap: f32)
         ..Default::default()
     };
     let chars: Vec<char> = text.chars().collect();
-    let spans = composer_emoji_spans(text);
     let (mut i, mut k) = (0, 0);
     while i < chars.len() {
         match spans.get(k) {
@@ -465,8 +475,7 @@ fn paint_misspellings(ui: &Ui, out: &egui::text_edit::TextEditOutput, text: &str
 
 /// Paint the emoji pictures over the gaps [`composer_layout`] left.
 /// `shift`: how far the character at an index is moved right now (typing effects).
-fn paint_composer_emoji(ui: &Ui, out: &egui::text_edit::TextEditOutput, text: &str, shift: &dyn Fn(usize) -> egui::Vec2) {
-    let spans = composer_emoji_spans(text);
+fn paint_composer_emoji(ui: &Ui, out: &egui::text_edit::TextEditOutput, spans: &[(usize, usize, String)], shift: &dyn Fn(usize) -> egui::Vec2) {
     if spans.is_empty() {
         return;
     }
@@ -481,14 +490,14 @@ fn paint_composer_emoji(ui: &Ui, out: &egui::text_edit::TextEditOutput, text: &s
         }
     }
     let painter = ui.painter().with_clip_rect(out.text_clip_rect.intersect(ui.clip_rect()));
-    for (start, _, url) in spans {
+    for &(start, _, ref url) in spans {
         let Some(&(x, row)) = glyphs.get(start) else { continue };
         let size = COMPOSER_EMOJI - 2.0;
         let r = Rect::from_min_size(out.galley_pos + vec2(x - COMPOSER_EMOJI + 1.0, row.center().y - size / 2.0) + shift(start), vec2(size, size));
         if !painter.clip_rect().intersects(r) {
             continue;
         }
-        if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), r.size()) {
+        if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url.as_str()).load_for_size(ui.ctx(), r.size()) {
             painter.image(texture.id, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
     }
@@ -4800,14 +4809,15 @@ impl LiteCord {
         // An emoji is one thing to the keyboard, like Discord: Backspace / Delete
         // beside one removes all of it (it's `<:name:id>`, or several code
         // points, underneath), not one hidden character of it.
+        let mut emoji_spans = composer_emoji_spans(&draft);
         let caret_before = TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range());
         if let Some(at) = caret_before.filter(|r| focused && r.primary.index == r.secondary.index).map(|r| r.primary.index) {
-            let spans = composer_emoji_spans(&draft);
             for (key, back) in [(Key::Backspace, true), (Key::Delete, false)] {
-                let hit = spans.iter().find(|(s, n, _)| *n > 1 && if back { *s < at && at <= s + n } else { *s <= at && at < s + n });
+                let hit = emoji_spans.iter().find(|(s, n, _)| *n > 1 && if back { *s < at && at <= s + n } else { *s <= at && at < s + n });
                 let Some(&(s, n, _)) = hit else { continue };
                 if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
                     draft.replace_range(char_to_byte(&draft, s)..char_to_byte(&draft, s + n), "");
+                    emoji_spans = composer_emoji_spans(&draft);
                     if let Some(mut st) = TextEdit::load_state(ui.ctx(), id) {
                         st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(s))));
                         st.store(ui.ctx(), id);
@@ -4895,8 +4905,14 @@ impl LiteCord {
                         (fx_style.anim, fx_style.color) = (0, 0);
                     }
                     let text_color = if fx_style.active() { Color32::TRANSPARENT } else { t.text_normal };
+                    let mut spans_text = draft.clone();
                     let mut layouter = |ui: &Ui, text: &str, wrap: f32| {
-                        let job = composer_layout(ui, text, FontId::proportional(text_px()), text_color, wrap);
+                        if text != spans_text {
+                            emoji_spans = composer_emoji_spans(text);
+                            spans_text.clear();
+                            spans_text.push_str(text);
+                        }
+                        let job = composer_layout(ui, text, &emoji_spans, FontId::proportional(text_px()), text_color, wrap);
                         ui.fonts(|f| f.layout_job(job))
                     };
                     // Typing or pasting with nothing else focused goes back into
@@ -4922,6 +4938,9 @@ impl LiteCord {
                         .margin(vec2(4.0, 17.0))
                         .layouter(&mut layouter)
                         .show(ui);
+                    if out.response.changed() && draft != spans_text {
+                        emoji_spans = composer_emoji_spans(&draft);
+                    }
                     if let Some(range) = kept_selection.filter(|_| out.response.hovered()) {
                         out.state.cursor.set_char_range(Some(range));
                         out.state.clone().store(ui.ctx(), id);
@@ -4931,7 +4950,7 @@ impl LiteCord {
                     // over it, a click lands on its nearer side.
                     if let Some(r) = out.state.cursor.char_range() {
                         let p = r.primary.index;
-                        if let Some(&(s, n, _)) = composer_emoji_spans(&draft).iter().find(|(s, n, _)| *s < p && p < s + n) {
+                        if let Some(&(s, n, _)) = emoji_spans.iter().find(|(s, n, _)| *s < p && p < s + n) {
                             let to = match caret_before.map(|c| c.primary.index) {
                                 Some(o) if o >= s + n => s,
                                 Some(o) if o <= s => s + n,
@@ -4953,7 +4972,7 @@ impl LiteCord {
                     });
                     let fx = fx_guard.as_deref().map(|state| super::typing_fx::Fx { style: fx_style, state, now: ui.input(|i| i.time), motion: super::animating() });
                     if let Some(fx) = &fx {
-                        let skip: Vec<(usize, usize)> = composer_emoji_spans(&draft).iter().map(|(s, n, _)| (*s, *n)).collect();
+                        let skip: Vec<(usize, usize)> = emoji_spans.iter().map(|(s, n, _)| (*s, *n)).collect();
                         // (The whole box, margins included: letters hop above their line.)
                         let painter = ui.painter().with_clip_rect(out.response.rect.intersect(ui.clip_rect()));
                         fx.paint(&painter, &out.galley, out.galley_pos, &skip, t.text_normal);
@@ -4963,7 +4982,7 @@ impl LiteCord {
                             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
                         }
                     }
-                    paint_composer_emoji(ui, &out, &draft, &|i| fx.as_ref().map_or(egui::Vec2::ZERO, |f| f.transform(i).0));
+                    paint_composer_emoji(ui, &out, &emoji_spans, &|i| fx.as_ref().map_or(egui::Vec2::ZERO, |f| f.transform(i).0));
                     drop(fx);
                     drop(fx_guard);
                     // The placeholder, with any emoji in the channel's name drawn as

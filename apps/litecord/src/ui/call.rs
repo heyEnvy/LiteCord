@@ -420,7 +420,8 @@ impl LiteCord {
             }
         }
         // "Show Non-Video Participants" off: only people sharing video.
-        let hidden = if self.voice_ui.prefs.show_non_video { 0 } else { tiles.len() - tiles.iter().filter(|t| t.screen || t.preview.is_some()).count() };
+        let filter_non_video = !self.voice_ui.prefs.show_non_video && (in_this_call || tiles.iter().any(|t| t.preview.is_some()));
+        let hidden = if filter_non_video { tiles.len() - tiles.iter().filter(|t| t.screen || t.preview.is_some()).count() } else { 0 };
         if hidden > 0 {
             tiles.retain(|t| t.screen || t.preview.is_some());
         }
@@ -936,18 +937,17 @@ impl LiteCord {
             if vr.clicked() {
                 self.toggle_watch_mute(streamer);
             }
-            let pop = Rect::from_min_size(pos2(vol.center().x - 30.0, vol.top() - 168.0), vec2(60.0, 156.0));
-            // Bridge the 12 px gap between the speaker button and the slider popup so
-            // moving the pointer up onto the slider doesn't close it.
-            let hover_zone = Rect::from_min_max(pos2(pop.left().min(vol.left()), pop.top()), pos2(pop.right().max(vol.right()), vol.bottom())).expand(4.0);
-            let in_zone = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| hover_zone.contains(p)));
+            let pop_pos = pos2(vol.center().x - 30.0, vol.top() - 168.0);
+            let pop_size = vec2(60.0, 156.0);
             if vr.hovered() {
                 open = true;
             }
             let mut dragging = false;
+            let mut in_zone = false;
             if open {
-                let resp = egui::Area::new(egui::Id::new("call_stream_volume_pop")).order(Order::Foreground).fixed_pos(pop.min).show(ui.ctx(), |ui| {
-                    let (r, _) = ui.allocate_exact_size(pop.size(), Sense::hover());
+                let resp = egui::Area::new(egui::Id::new("call_stream_volume_pop")).order(Order::Foreground).fixed_pos(pop_pos).constrain(true).show(ui.ctx(), |ui| {
+                    ui.ctx().move_to_top(ui.layer_id());
+                    let (r, _) = ui.allocate_exact_size(pop_size, Sense::hover());
                     ui.painter().rect_filled(r, 10.0, t.bg_floating);
                     ui.painter().rect_stroke(r, 10.0, Stroke::new(1.0_f32, t.border_subtle));
                     let track = Rect::from_center_size(pos2(r.center().x, r.top() + 72.0), vec2(6.0, 110.0));
@@ -963,6 +963,11 @@ impl LiteCord {
                     ui.painter().text(pos2(r.center().x, r.bottom() - 16.0), Align2::CENTER_CENTER, format!("{:.0}%", v * 100.0), FontId::proportional(12.0), t.text_normal);
                     (v, tr.drag_stopped() || tr.clicked(), tr.dragged())
                 });
+                // Bridge the 12 px gap between the speaker button and the slider popup so
+                // moving the pointer up onto the slider doesn't close it.
+                let pop_rect = resp.response.rect;
+                let hover_zone = Rect::from_min_max(pos2(pop_rect.left().min(vol.left()), pop_rect.top().min(vol.top())), pos2(pop_rect.right().max(vol.right()), pop_rect.bottom().max(vol.bottom()))).expand(4.0);
+                in_zone = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| hover_zone.contains(p)));
                 let (v, done, is_drag) = resp.inner;
                 dragging = is_drag;
                 if (v - volume).abs() > f32::EPSILON || done {

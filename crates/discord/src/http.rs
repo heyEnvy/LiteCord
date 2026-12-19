@@ -227,20 +227,21 @@ pub fn leave_group_path(channel: Id, silent: bool) -> String {
 /// A file on disk as a request body, read a piece at a time while it is sent.
 fn file_body(path: std::path::PathBuf) -> reqwest::Body {
     use tokio::io::AsyncReadExt;
-    let pieces = futures_util::stream::try_unfold(None::<tokio::fs::File>, move |file| {
+    const CHUNK: usize = 256 * 1024;
+    let state = (None::<tokio::fs::File>, bytes::BytesMut::with_capacity(CHUNK));
+    let pieces = futures_util::stream::try_unfold(state, move |(file, mut buf)| {
         let path = path.clone();
         async move {
             let mut file = match file {
                 Some(f) => f,
                 None => tokio::fs::File::open(&path).await?,
             };
-            let mut buf = vec![0u8; 256 * 1024];
-            let n = file.read(&mut buf).await?;
+            buf.reserve(CHUNK);
+            let n = file.read_buf(&mut buf).await?;
             if n == 0 {
                 return Ok::<_, std::io::Error>(None);
             }
-            buf.truncate(n);
-            Ok(Some((bytes::Bytes::from(buf), Some(file))))
+            Ok(Some((buf.split().freeze(), (Some(file), buf))))
         }
     });
     reqwest::Body::wrap_stream(pieces)
@@ -925,7 +926,9 @@ impl Http {
         let route = ratelimit::route_key(&method, path);
         guard::note(&method, path, body.as_ref());
         let mut held = held;
-        for attempt in 0..5 {
+        let mut net_retries = 0u32;
+        let mut rate_retries = 0u32;
+        while rate_retries < 5 {
             let waiting = Instant::now();
             ratelimit::acquire(&route).await;
             let (token, live) = self.authorization()?;
@@ -948,11 +951,12 @@ impl Http {
             let resp = match req.send().await {
                 Ok(r) => r,
                 // Connection hiccup: retry reads once or twice, report writes.
-                Err(e) if method == Method::GET && attempt < 2 => {
+                Err(e) if method == Method::GET && net_retries < 2 => {
                     let e = api_error(e);
                     Sent::done(&mut trace, None, 0, Some(e.clone()));
                     log::warn!("GET {} failed ({e}), retrying", log_path(path));
-                    tokio::time::sleep(Duration::from_millis(500 * (attempt as u64 + 1))).await;
+                    net_retries += 1;
+                    tokio::time::sleep(Duration::from_millis(500 * u64::from(net_retries))).await;
                     continue;
                 }
                 Err(e) => {
@@ -968,6 +972,7 @@ impl Http {
             if status == StatusCode::TOO_MANY_REQUESTS {
                 let wait = rate_limited(&route, resp).await;
                 Sent::done(&mut trace, Some(429), 0, Some(wait));
+                rate_retries += 1;
                 continue;
             }
             if status == StatusCode::NO_CONTENT {
@@ -1035,6 +1040,7 @@ impl Http {
             if let Some(token) = &token {
                 req = req.header("Authorization", token);
             }
+            let sent = Instant::now();
             let (status, text) = match answer(req, &route, &mut trace).await? {
                 Some(answer) => answer,
                 None => continue,
@@ -1047,6 +1053,9 @@ impl Http {
                     message = format!("{message} ({})", fields.join("; "));
                 }
                 let code = parsed.as_ref().and_then(|v| v["code"].as_u64());
+                if status == StatusCode::UNAUTHORIZED {
+                    note_unauthorized(&Method::POST, path, &message, sent);
+                }
                 if is_dead_login(status, code) {
                     self.refused_with(token.as_deref(), live);
                 }
@@ -1146,7 +1155,7 @@ impl Http {
         for u in uploads {
             sizes.push(match &u.data {
                 UploadData::Memory(b) => b.len() as u64,
-                UploadData::Disk(p) => std::fs::metadata(p).map_err(|e| anyhow!("couldn't read {}: {e}", u.filename))?.len(),
+                UploadData::Disk(p) => tokio::fs::metadata(p).await.map_err(|e| anyhow!("couldn't read {}: {e}", u.filename))?.len(),
             });
         }
         let files: Vec<Value> = uploads
@@ -1358,7 +1367,10 @@ impl Http {
     /// The server card behind a server tag.
     pub async fn guild_profile(&self, guild: Id) -> Result<GuildProfile> {
         let v = self.request(Method::GET, &format!("/guilds/{guild}/profile"), None).await?;
-        log::debug!("guild profile {guild}: traits {} features {}", v["traits"], v["features"]);
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            log::debug!("guild profile {guild}: traits {} features {}", v["traits"], v["features"]);
+        }
         Ok(serde_json::from_value(v)?)
     }
 

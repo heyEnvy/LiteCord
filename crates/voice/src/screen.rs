@@ -732,7 +732,9 @@ fn encode_loop(
         }
         let now = Instant::now();
         if let Some(frame) = &mut frame {
-            if matches!(settings.source, SourceId::Camera(_)) {
+            if matches!(settings.source, SourceId::Camera(_))
+                && (ready.load(Ordering::Acquire) || preview_wanted.load(Ordering::Acquire))
+            {
                 apply_camera_adjustments(frame, crate::settings::camera_adjustments());
             }
             first_frame_deadline = None;

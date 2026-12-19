@@ -179,6 +179,10 @@ impl LiteCord {
     }
 
     pub fn refresh_camera_devices(&mut self, ctx: &egui::Context) {
+        if self.camera.devices_rx.is_some() {
+            return;
+        }
+        self.camera.devices = None;
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
