@@ -3770,6 +3770,25 @@ impl LiteCord {
             {
                 actions.push(UiAction::MarkUnreadFrom { channel: m.channel_id, msg: m.id });
             }
+            // MessageClickActions LiteMod: double-click to edit own / reply to others.
+            if let Some(cfg) = self.rencord.enabled(rencord::plugins::ui_plugins::MESSAGE_CLICK_ACTIONS_ID) {
+                let need_shift = cfg.settings.bool("requireModifier");
+                let dbl = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary) && (!need_shift || i.modifiers.shift));
+                if dbl
+                    && !on_toolbar
+                    && !self.picking
+                    && !m.meta.deleted
+                    && !m.meta.pending
+                    && !m.meta.failed
+                    && ui.ctx().output(|o| o.cursor_icon) != CursorIcon::PointingHand
+                {
+                    if Some(m.author.id) == me && editable(m) && cfg.settings.bool("enableDoubleClickToEdit") {
+                        actions.push(UiAction::StartEdit { channel: m.channel_id, msg: m.id });
+                    } else if cfg.settings.bool("enableDoubleClickToReply") {
+                        actions.push(UiAction::Reply { channel: m.channel_id, msg: m.id });
+                    }
+                }
+            }
         }
     }
 

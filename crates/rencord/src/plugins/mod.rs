@@ -49,7 +49,7 @@ pub use silent_message_toggle::SilentMessageToggle;
 pub use silent_typing::SilentTyping;
 pub use text_replace::TextReplace;
 pub use translate::Translate;
-pub use ui_plugins::{CallTimer, Dock, PermissionsViewer, ReadAllNotificationsButton, ShowMeYourName, SpotifyController, TypingIndicator};
+pub use ui_plugins::{CallTimer, Dock, MessageClickActions, PermissionsViewer, ReadAllNotificationsButton, ShowMeYourName, SpotifyController, TypingIndicator, UserVoiceShow};
 pub use unindent::Unindent;
 pub use view_raw::ViewRaw;
 
@@ -88,5 +88,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(SpotifyController),
         Box::new(ViewRaw),
         Box::new(PermissionsViewer),
+        Box::new(UserVoiceShow),
+        Box::new(MessageClickActions),
     ]
 }

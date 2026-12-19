@@ -11,6 +11,8 @@ pub const CALL_TIMER_ID: &str = "CallTimer";
 pub const DOCK_ID: &str = "Dock";
 pub const SPOTIFY_CONTROLLER_ID: &str = "SpotifyController";
 pub const PERMISSIONS_VIEWER_ID: &str = "PermissionsViewer";
+pub const USER_VOICE_SHOW_ID: &str = "UserVoiceShow";
+pub const MESSAGE_CLICK_ACTIONS_ID: &str = "MessageClickActions";
 
 fn meta(id: &'static str, description: &'static str) -> PluginMeta {
     PluginMeta { id, name: id, description, authors: &["RustCord", "MidnightKingg"], vencord_equivalent: Some(id), default_enabled: false }
@@ -141,6 +143,34 @@ pub struct PermissionsViewer;
 impl Plugin for PermissionsViewer {
     fn meta(&self) -> PluginMeta {
         meta(PERMISSIONS_VIEWER_ID, "Adds \"View Permissions\" to server member menus to inspect their effective server and channel permissions.")
+    }
+}
+
+/// Vencord's UserVoiceShow: shows which voice channel a user is in on their
+/// profile card, with a one-click Join button.
+pub struct UserVoiceShow;
+
+impl Plugin for UserVoiceShow {
+    fn meta(&self) -> PluginMeta {
+        meta(USER_VOICE_SHOW_ID, "Shows which voice channel a user is currently in on their profile card, with a one-click button to join.")
+    }
+}
+
+/// Vencord's MessageClickActions: double-click your own messages to edit or
+/// others' messages to reply.
+pub struct MessageClickActions;
+
+impl Plugin for MessageClickActions {
+    fn meta(&self) -> PluginMeta {
+        meta(MESSAGE_CLICK_ACTIONS_ID, "Double-click your own message to edit it or another user's message to reply.")
+    }
+
+    fn settings(&self) -> Vec<SettingDef> {
+        vec![
+            SettingDef::bool("enableDoubleClickToEdit", "Double-click to edit", "Double-clicking your own message starts editing it.", true),
+            SettingDef::bool("enableDoubleClickToReply", "Double-click to reply", "Double-clicking someone else's message starts a reply.", true),
+            SettingDef::bool("requireModifier", "Require Shift key", "Only trigger double-click actions while holding Shift.", false),
+        ]
     }
 }
 

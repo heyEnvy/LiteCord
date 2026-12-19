@@ -2618,6 +2618,8 @@ impl LiteCord {
             note(ui, t, &crate::i18n::trf("{why}, so Windows draws the see-through window solid.", &[("why", &crate::i18n::tr(why))]));
         }
 
+        self.saved_looks_ui(ui, t);
+
         section(ui, t, 2, "App Icon");
         note(ui, t, "LiteCord has one app icon.");
 
@@ -2873,6 +2875,117 @@ impl LiteCord {
             ui.data_mut(|d| d.remove::<bool>(dirty_id));
             self.save_prefs();
         }
+    }
+
+    /// Saved Appearance + Layout + QuickCSS presets (`looks.json`), loaded on
+    /// demand when Settings → Appearance is open (0 bytes idle RAM).
+    fn saved_looks_ui(&mut self, ui: &mut Ui, t: &Theme) {
+        subheading(ui, t, "Saved Looks");
+        note(ui, t, "Save or share your current Appearance, UI Theme, Layout, Typing FX, and QuickCSS as a reusable preset.");
+        let cache_id = egui::Id::new("saved_looks_cache");
+        let name_id = egui::Id::new("saved_look_name");
+        let import_id = egui::Id::new("saved_look_import");
+        let mut looks = ui
+            .data(|d| d.get_temp::<Vec<crate::features::LookPreset>>(cache_id))
+            .unwrap_or_else(|| crate::features::load_looks(self.config_dir.as_deref()));
+        let mut name = ui.data(|d| d.get_temp::<String>(name_id)).unwrap_or_default();
+        let mut import_json = ui.data(|d| d.get_temp::<String>(import_id)).unwrap_or_default();
+        let mut dirty = false;
+        let mut apply_idx: Option<usize> = None;
+        let mut delete_idx: Option<usize> = None;
+
+        ui.horizontal(|ui| {
+            ui.add(TextEdit::singleline(&mut name).hint_text(crate::i18n::tr("Preset name…")).desired_width(180.0));
+            if primary_button(ui, t, "Save Current").clicked() {
+                let n = if name.trim().is_empty() { format!("Look {}", looks.len() + 1) } else { name.trim().to_string() };
+                let preset = crate::features::LookPreset {
+                    name: n.clone(),
+                    appearance: self.prefs.appearance.clone(),
+                    layout: self.prefs.window.layout.clone(),
+                    typing_fx: self.prefs.typing_fx.clone(),
+                    base_theme: self.rencord.theme.base.clone(),
+                    quick_css: self.rencord.theme.quick_css.clone(),
+                };
+                if let Some(slot) = looks.iter_mut().find(|l| l.name.eq_ignore_ascii_case(&n)) {
+                    *slot = preset;
+                } else {
+                    looks.push(preset);
+                }
+                name.clear();
+                dirty = true;
+                self.toast(crate::i18n::trf("Saved look \"{name}\"", &[("name", &n)]), false);
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(TextEdit::singleline(&mut import_json).hint_text(crate::i18n::tr("Paste exported Look JSON…")).desired_width(240.0));
+            if secondary_button(ui, t, "Import JSON").clicked() {
+                match serde_json::from_str::<crate::features::LookPreset>(import_json.trim()) {
+                    Ok(mut preset) => {
+                        if preset.name.trim().is_empty() {
+                            preset.name = format!("Imported {}", looks.len() + 1);
+                        }
+                        let imported_name = preset.name.clone();
+                        looks.push(preset);
+                        import_json.clear();
+                        dirty = true;
+                        self.toast(crate::i18n::trf("Imported look \"{name}\"", &[("name", &imported_name)]), false);
+                    }
+                    Err(_) => self.toast(crate::i18n::tr("Invalid Look JSON."), true),
+                }
+            }
+        });
+        if !looks.is_empty() {
+            ui.add_space(8.0);
+            for (i, look) in looks.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&look.name).font(crate::style::medium(14.0)).color(t.header_primary));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if secondary_button(ui, t, "Delete").clicked() {
+                            delete_idx = Some(i);
+                        }
+                        if secondary_button(ui, t, "Copy JSON").clicked() {
+                            if let Ok(s) = serde_json::to_string(look) {
+                                ui.ctx().copy_text(s);
+                                self.toast(crate::i18n::tr("Copied Look JSON"), false);
+                            }
+                        }
+                        if primary_button(ui, t, "Apply").clicked() {
+                            apply_idx = Some(i);
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+        }
+        if let Some(i) = apply_idx {
+            if let Some(look) = looks.get(i).cloned() {
+                self.prefs.appearance = look.appearance;
+                self.prefs.window.layout = look.layout;
+                self.prefs.typing_fx = look.typing_fx;
+                self.rencord.theme.base = look.base_theme;
+                self.rencord.theme.quick_css = look.quick_css.clone();
+                self.quick_css_input = look.quick_css;
+                self.rencord.save();
+                self.save_prefs();
+                self.apply_theme();
+                self.toast(crate::i18n::trf("Applied look \"{name}\"", &[("name", &look.name)]), false);
+            }
+        }
+        if let Some(i) = delete_idx {
+            if i < looks.len() {
+                looks.remove(i);
+                dirty = true;
+            }
+        }
+        if dirty {
+            crate::features::save_looks(self.config_dir.as_deref(), &looks);
+        }
+        ui.data_mut(|d| {
+            d.insert_temp(cache_id, looks);
+            d.insert_temp(name_id, name);
+            d.insert_temp(import_id, import_json);
+        });
     }
 
     fn accessibility_tab(&mut self, ui: &mut Ui, t: &Theme) {

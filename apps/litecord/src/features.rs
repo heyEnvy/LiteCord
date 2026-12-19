@@ -1112,9 +1112,34 @@ pub fn save_nav(file: Option<&Path>, nav: &NavState) {
     }
 }
 
+/// A saved Appearance + Layout + QuickCSS preset ("Look"), stored on demand
+/// in `looks.json` so idle RAM stays untouched.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LookPreset {
+    pub name: String,
+    pub appearance: AppearancePrefs,
+    pub layout: Layout,
+    pub typing_fx: TypingFxPrefs,
+    pub base_theme: String,
+    pub quick_css: String,
+}
+
+pub fn load_looks(dir: Option<&Path>) -> Vec<LookPreset> {
+    dir.and_then(|d| std::fs::read_to_string(d.join("looks.json")).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_looks(dir: Option<&Path>, looks: &[LookPreset]) {
+    if let Some(d) = dir {
+        write_json(&d.join("looks.json"), looks);
+    }
+}
+
 /// Write a small JSON file whole, then rename it into place, so a crash
 /// never leaves half a file.
-pub fn write_json<T: serde::Serialize>(file: &Path, value: &T) {
+pub fn write_json<T: serde::Serialize + ?Sized>(file: &Path, value: &T) {
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -2343,5 +2368,23 @@ mod tests {
         let back: super::NavState = serde_json::from_str(&raw).unwrap();
         assert_eq!(back.tabs, vec![Id(10), Id(20)]);
         assert_eq!(back.drafts, vec![(Id(10), "hello draft".to_string())]);
+    }
+
+    #[test]
+    fn look_preset_json_roundtrips() {
+        let mut look = super::LookPreset {
+            name: "Midnight Glass".into(),
+            base_theme: "onyx".into(),
+            quick_css: ":root { --brand-experiment: #ff5500; }".into(),
+            ..Default::default()
+        };
+        look.appearance.theme_color = Some("custom:#ff5500".into());
+        look.appearance.square_avatars = true;
+        let json = serde_json::to_string(&look).unwrap();
+        let back: super::LookPreset = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.name, "Midnight Glass");
+        assert_eq!(back.base_theme, "onyx");
+        assert_eq!(back.appearance.theme_color.as_deref(), Some("custom:#ff5500"));
+        assert!(back.appearance.square_avatars);
     }
 }

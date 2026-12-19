@@ -335,6 +335,8 @@ struct CardOut {
     badges: Option<(Vec<discord::model::ProfileBadge>, usize)>,
     /// Avatar clicked in a small card: open the full profile.
     expand: bool,
+    /// UserVoiceShow LiteMod: clicked the user's current voice channel pill (guild, channel).
+    join_voice: Option<(Option<Id>, Id)>,
     /// Game Collection clicked: open the full profile on its Board.
     board: bool,
     /// "Listen Along" clicked on someone's Spotify.
@@ -2105,6 +2107,37 @@ impl LiteCord {
             if expandable && kind != CardKind::Account {
                 ui.add_space(if dm_draft.is_some() { 16.0 } else { 12.0 });
             }
+            // UserVoiceShow LiteMod: show the voice channel they're in with a one-click Join button.
+            if self.rencord.enabled(rencord::plugins::ui_plugins::USER_VOICE_SHOW_ID).is_some() {
+                if let Some(vc_id) = self.store.voice_channel_of(user.id) {
+                    if let Some(vc) = self.store.channels.get(&vc_id) {
+                        let gname = vc.guild_id.and_then(|g| self.store.guilds.get(&g)).map(|g| g.guild.name.as_str());
+                        let label = match gname {
+                            Some(gn) => format!("{} {} ({gn})", icon::VOICE, self.store.label(vc)),
+                            None => format!("{} {}", icon::VOICE, self.store.label(vc)),
+                        };
+                        let in_same = self.voice.as_ref().is_some_and(|v| v.channel == vc_id);
+                        ui.add_space(6.0);
+                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let green = crate::voice_call::VOICE_GREEN;
+                        let fill = if resp.hovered() { green.gamma_multiply(0.26) } else { green.gamma_multiply(0.16) };
+                        ui.painter().rect(r, 8.0, fill, Stroke::new(1.0_f32, green.gamma_multiply(0.55)));
+                        let badge = if in_same { crate::i18n::tr("In Call") } else { crate::i18n::tr("Join") };
+                        let bg = ui.painter().layout_no_wrap(badge.into(), bold_font(12.0), green);
+                        let text_max = (r.width() - bg.size().x - 26.0).max(40.0);
+                        let mut job = egui::text::LayoutJob::simple_singleline(label, crate::style::medium(13.0), t.header_primary);
+                        job.wrap = egui::text::TextWrapping { max_width: text_max, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                        let lg = ui.painter().layout_job(job);
+                        ui.painter().galley(pos2(r.left() + 10.0, r.center().y - lg.size().y / 2.0), lg, t.header_primary);
+                        ui.painter().galley(pos2(r.right() - bg.size().x - 10.0, r.center().y - bg.size().y / 2.0), bg, green);
+                        if resp.clicked() && !in_same {
+                            out.join_voice = Some((vc.guild_id, vc_id));
+                        }
+                        ui.add_space(4.0);
+                    }
+                }
+            }
             if is_me {
                 // Your own popout has the button; the account menu has a row instead.
                 if dm_draft.is_some() {
@@ -2232,6 +2265,7 @@ impl LiteCord {
         let (mut board, mut listen) = (false, false);
         let (mut friend, mut mutual_tab, mut more) = (None, None, None);
         let (mut status_react, mut status_reply) = (None, None);
+        let mut join_voice = None;
         let footer = Rect::from_min_max(pos2(card.left() + 2.0, card.bottom() - 74.0), card.max - vec2(2.0, 2.0));
         let body = Rect::from_min_max(card.min, pos2(card.right(), footer.top()));
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -2252,6 +2286,7 @@ impl LiteCord {
             more = out.more;
             status_react = out.status_react;
             status_reply = out.status_reply;
+            join_voice = out.join_voice;
         });
         // (The panel's effect starts over for each person it shows.)
         if let Some(sku) = effect {
@@ -2282,6 +2317,12 @@ impl LiteCord {
         }
         if let Some(status) = status_reply {
             self.reply_to_status_in_dm(user.id, &status);
+        }
+        if let Some((g, ch)) = join_voice {
+            if let Some(gid) = g {
+                self.current_guild = Some(gid);
+            }
+            self.join_voice(ch);
         }
         if let Some(at) = more {
             // (The panel is at the window's edge: the menu opens leftwards.)
@@ -2413,6 +2454,14 @@ impl LiteCord {
         if let Some(b) = out.badges.take() {
             self.profile = None;
             self.badges_view = Some(b);
+            return;
+        }
+        if let Some((g, ch)) = out.join_voice.take() {
+            self.profile = None;
+            if let Some(gid) = g {
+                self.current_guild = Some(gid);
+            }
+            self.join_voice(ch);
             return;
         }
         if let Some(p) = self.profile.as_mut() {
@@ -3591,6 +3640,12 @@ impl LiteCord {
         } else if let Some(b) = out.badges.take() {
             self.full_profile = None;
             self.badges_view = Some(b);
+        } else if let Some((g, ch)) = out.join_voice.take() {
+            self.full_profile = None;
+            if let Some(gid) = g {
+                self.current_guild = Some(gid);
+            }
+            self.join_voice(ch);
         } else if let Some((g, role, add)) = out.role_change.take() {
             self.backend.send(crate::backend::Command::MemberRole { guild: g, user: user.id, role, add });
         } else if out.edit_status {
