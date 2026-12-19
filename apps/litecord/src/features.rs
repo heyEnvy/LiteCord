@@ -1032,8 +1032,12 @@ pub fn save_prefs(dir: Option<&Path>, prefs: &LocalPrefs) {
     if let Ok(s) = serde_json::to_string_pretty(&merged) {
         // Written whole then renamed, so a crash never leaves half a file.
         let tmp = d.join(format!("prefs.{}.json.tmp", std::process::id()));
-        if std::fs::write(&tmp, s).is_ok() && std::fs::rename(&tmp, &f).is_ok() {
-            *seen = Some(now);
+        if std::fs::write(&tmp, s).is_ok() {
+            if std::fs::rename(&tmp, &f).is_ok() {
+                *seen = Some(now);
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+            }
         }
     }
 }
@@ -1144,9 +1148,9 @@ pub fn write_json<T: serde::Serialize + ?Sized>(file: &Path, value: &T) {
         let _ = std::fs::create_dir_all(d);
     }
     if let Ok(s) = serde_json::to_string(value) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, s).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
+        let tmp = file.with_extension(format!("{}.json.tmp", std::process::id()));
+        if std::fs::write(&tmp, s).is_ok() && std::fs::rename(&tmp, file).is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
     }
 }

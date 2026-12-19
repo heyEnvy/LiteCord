@@ -2920,18 +2920,30 @@ impl LiteCord {
         ui.horizontal(|ui| {
             ui.add(TextEdit::singleline(&mut import_json).hint_text(crate::i18n::tr("Paste exported Look JSON…")).desired_width(240.0));
             if secondary_button(ui, t, "Import JSON").clicked() {
-                match serde_json::from_str::<crate::features::LookPreset>(import_json.trim()) {
-                    Ok(mut preset) => {
-                        if preset.name.trim().is_empty() {
-                            preset.name = format!("Imported {}", looks.len() + 1);
+                let raw = import_json.trim();
+                if raw.len() > 100_000 {
+                    self.toast(crate::i18n::tr("Look JSON is too large (max 100 KB)."), true);
+                } else {
+                    match serde_json::from_str::<crate::features::LookPreset>(raw) {
+                        Ok(mut preset) => {
+                            preset.name = preset.name.trim().chars().take(64).collect();
+                            if preset.name.is_empty() {
+                                preset.name = format!("Imported {}", looks.len() + 1);
+                            }
+                            if preset.quick_css.len() > 65_536 {
+                                preset.quick_css.truncate(preset.quick_css.floor_char_boundary(65_536));
+                            }
+                            let clamp_f = |v: f32, lo: f32, hi: f32, def: f32| if v.is_finite() { v.clamp(lo, hi) } else { def };
+                            preset.appearance.glass_transparency = clamp_f(preset.appearance.glass_transparency, 0.0, 100.0, 30.0);
+                            preset.appearance.dock_magnify = clamp_f(preset.appearance.dock_magnify, 0.0, 100.0, 25.0);
+                            let imported_name = preset.name.clone();
+                            looks.push(preset);
+                            import_json.clear();
+                            dirty = true;
+                            self.toast(crate::i18n::trf("Imported look \"{name}\"", &[("name", &imported_name)]), false);
                         }
-                        let imported_name = preset.name.clone();
-                        looks.push(preset);
-                        import_json.clear();
-                        dirty = true;
-                        self.toast(crate::i18n::trf("Imported look \"{name}\"", &[("name", &imported_name)]), false);
+                        Err(_) => self.toast(crate::i18n::tr("Invalid Look JSON."), true),
                     }
-                    Err(_) => self.toast(crate::i18n::tr("Invalid Look JSON."), true),
                 }
             }
         });
