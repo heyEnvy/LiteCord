@@ -3463,9 +3463,39 @@ impl LiteCord {
         divider(ui, t);
         subheading(ui, t, "QuickCSS");
         ui.label(RichText::new(crate::i18n::tr("Variables and fonts set here override the theme, e.g.  :root { --brand-experiment: #e8590c; --font-primary: Arial; }")).color(t.text_muted));
-        ui.add(TextEdit::multiline(&mut self.quick_css_input).code_editor().desired_rows(8).desired_width(f32::INFINITY));
-        if primary_button(ui, t, "Apply QuickCSS").clicked() {
-            self.save_quick_css();
+        let edit = ui.add(TextEdit::multiline(&mut self.quick_css_input).code_editor().desired_rows(8).desired_width(f32::INFINITY));
+        let live_id = egui::Id::new("quick_css_live");
+        let pending_id = egui::Id::new("quick_css_live_at");
+        let mut live = ui.data(|d| d.get_temp::<bool>(live_id)).unwrap_or(false);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if primary_button(ui, t, "Apply QuickCSS").clicked() {
+                ui.data_mut(|d| d.remove::<std::time::Instant>(pending_id));
+                self.save_quick_css();
+            }
+            ui.add_space(10.0);
+            if ui.checkbox(&mut live, crate::i18n::tr("Live preview")).changed() {
+                ui.data_mut(|d| d.insert_temp(live_id, live));
+                if live {
+                    self.rencord.theme.quick_css = self.quick_css_input.clone();
+                    self.apply_theme();
+                }
+            }
+        });
+        if live && edit.changed() {
+            ui.data_mut(|d| d.insert_temp(pending_id, std::time::Instant::now()));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(210));
+        }
+        if live {
+            if let Some(at) = ui.data(|d| d.get_temp::<std::time::Instant>(pending_id)) {
+                if at.elapsed() >= std::time::Duration::from_millis(200) {
+                    ui.data_mut(|d| d.remove::<std::time::Instant>(pending_id));
+                    self.rencord.theme.quick_css = self.quick_css_input.clone();
+                    self.apply_theme();
+                } else {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+                }
+            }
         }
     }
 }

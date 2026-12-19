@@ -10,6 +10,7 @@ pub const TYPING_INDICATOR_ID: &str = "TypingIndicator";
 pub const CALL_TIMER_ID: &str = "CallTimer";
 pub const DOCK_ID: &str = "Dock";
 pub const SPOTIFY_CONTROLLER_ID: &str = "SpotifyController";
+pub const PERMISSIONS_VIEWER_ID: &str = "PermissionsViewer";
 
 fn meta(id: &'static str, description: &'static str) -> PluginMeta {
     PluginMeta { id, name: id, description, authors: &["RustCord", "MidnightKingg"], vencord_equivalent: Some(id), default_enabled: false }
@@ -133,6 +134,86 @@ pub fn call_time(secs: u64, words: bool) -> String {
     }
 }
 
+/// Vencord's PermissionsViewer: inspect a member's effective server and
+/// channel permissions.
+pub struct PermissionsViewer;
+
+impl Plugin for PermissionsViewer {
+    fn meta(&self) -> PluginMeta {
+        meta(PERMISSIONS_VIEWER_ID, "Adds \"View Permissions\" to server member menus to inspect their effective server and channel permissions.")
+    }
+}
+
+/// Standard Discord permission bitmasks and human-readable names.
+pub const PERMISSION_LIST: &[(u64, &str)] = &[
+    (1 << 0, "Create Instant Invite"),
+    (1 << 1, "Kick Members"),
+    (1 << 2, "Ban Members"),
+    (1 << 3, "Administrator"),
+    (1 << 4, "Manage Channels"),
+    (1 << 5, "Manage Server"),
+    (1 << 6, "Add Reactions"),
+    (1 << 7, "View Audit Log"),
+    (1 << 8, "Priority Speaker"),
+    (1 << 9, "Stream"),
+    (1 << 10, "View Channel"),
+    (1 << 11, "Send Messages"),
+    (1 << 12, "Send TTS Messages"),
+    (1 << 13, "Manage Messages"),
+    (1 << 14, "Embed Links"),
+    (1 << 15, "Attach Files"),
+    (1 << 16, "Read Message History"),
+    (1 << 17, "Mention Everyone"),
+    (1 << 18, "Use External Emojis"),
+    (1 << 19, "View Server Insights"),
+    (1 << 20, "Connect"),
+    (1 << 21, "Speak"),
+    (1 << 22, "Mute Members"),
+    (1 << 23, "Deafen Members"),
+    (1 << 24, "Move Members"),
+    (1 << 25, "Use Voice Activity"),
+    (1 << 26, "Change Nickname"),
+    (1 << 27, "Manage Nicknames"),
+    (1 << 28, "Manage Roles"),
+    (1 << 29, "Manage Webhooks"),
+    (1 << 30, "Manage Expressions"),
+    (1 << 31, "Use Application Commands"),
+    (1 << 32, "Request to Speak"),
+    (1 << 33, "Manage Events"),
+    (1 << 34, "Manage Threads"),
+    (1 << 35, "Create Public Threads"),
+    (1 << 36, "Create Private Threads"),
+    (1 << 37, "Use External Stickers"),
+    (1 << 38, "Send Messages in Threads"),
+    (1 << 39, "Use Embedded Activities"),
+    (1 << 40, "Moderate Members"),
+    (1 << 41, "View Creator Monetization Analytics"),
+    (1 << 42, "Use Soundboard"),
+    (1 << 43, "Create Expressions"),
+    (1 << 44, "Create Events"),
+    (1 << 45, "Use External Sounds"),
+    (1 << 46, "Send Voice Messages"),
+    (1 << 49, "Send Polls"),
+];
+
+/// Splits [`PERMISSION_LIST`] into `(allowed, denied)` names for `bits`.
+/// Administrator (`1 << 3`) grants every permission.
+pub fn decode_permissions(bits: u64) -> (Vec<&'static str>, Vec<&'static str>) {
+    if bits & (1 << 3) != 0 {
+        return (PERMISSION_LIST.iter().map(|&(_, name)| name).collect(), Vec::new());
+    }
+    let mut allowed = Vec::new();
+    let mut denied = Vec::new();
+    for &(mask, name) in PERMISSION_LIST {
+        if bits & mask != 0 {
+            allowed.push(name);
+        } else {
+            denied.push(name);
+        }
+    }
+    (allowed, denied)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +232,22 @@ mod tests {
         assert_eq!(call_time(3723, false), "1:02:03");
         assert_eq!(call_time(42, true), "42s");
         assert_eq!(call_time(3723, true), "1h 2m 3s");
+    }
+
+    #[test]
+    fn decode_permissions_handles_none_admin_and_specific_bits() {
+        let (allowed, denied) = decode_permissions(0);
+        assert!(allowed.is_empty());
+        assert_eq!(denied.len(), PERMISSION_LIST.len());
+
+        let (allowed, denied) = decode_permissions(1 << 3);
+        assert_eq!(allowed.len(), PERMISSION_LIST.len());
+        assert!(denied.is_empty());
+
+        let (allowed, denied) = decode_permissions((1 << 10) | (1 << 11));
+        assert_eq!(allowed, vec!["View Channel", "Send Messages"]);
+        assert_eq!(denied.len(), PERMISSION_LIST.len() - 2);
+        assert!(!denied.contains(&"View Channel"));
+        assert!(!denied.contains(&"Send Messages"));
     }
 }

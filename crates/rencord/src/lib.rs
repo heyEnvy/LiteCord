@@ -59,6 +59,8 @@ pub enum ActionOutcome {
     RemoveMessage,
     /// Open this address in the browser (the client opens https ones only).
     OpenUrl(String),
+    /// Open the raw message JSON / Markdown / Snowflake inspector modal.
+    ViewRaw,
 }
 
 /// A Rencord plugin. Every hook has a no-op default, so a plugin only

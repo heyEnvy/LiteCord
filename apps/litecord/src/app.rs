@@ -587,8 +587,14 @@ pub struct LiteCord {
     rgb: crate::rgb::Clock,
     /// The colour theme choice the theme was last built with (see [`LiteCord::theme_color`]).
     theme_color_in_use: Option<String>,
-    /// Channels kept open as tabs above the chat (this session only).
+    /// Channels kept open as tabs above the chat (persisted in nav.json).
     pub tabs: Vec<Id>,
+    /// Message shown in the ViewRaw LiteMod inspector modal (None when closed).
+    pub raw_view: Option<discord::model::Message>,
+    /// Last modification time of a local .css theme file, for hot-reload.
+    theme_file_mtime: Option<std::time::SystemTime>,
+    /// Last time the local .css theme file was checked for edits.
+    theme_watch_at: Instant,
     /// The notification-area icon's picks (Open, About, Reset, Restart, Quit).
     tray: Option<std::sync::mpsc::Receiver<crate::tray::TrayAction>>,
     /// Whether the tray icon is actually on screen (a Linux panel can restart).
@@ -815,7 +821,7 @@ impl LiteCord {
             restore_nav: nav.as_ref().map(|n| (n.guild, n.channel)),
             nav_dirty: Default::default(),
             zoom_unsaved: None,
-            drafts: HashMap::new(),
+            drafts: nav.as_ref().map(|n| n.drafts.iter().cloned().collect()).unwrap_or_default(),
             reply: None,
             last_typing_sent: None,
             editing: None,
@@ -1011,7 +1017,10 @@ impl LiteCord {
             device_theme_at: None,
             rgb: Default::default(),
             theme_color_in_use: None,
-            tabs: Vec::new(),
+            tabs: nav.as_ref().map(|n| n.tabs.clone()).unwrap_or_default(),
+            raw_view: None,
+            theme_file_mtime: None,
+            theme_watch_at: Instant::now(),
             tray,
             tray_usable,
             window_hidden: false,
@@ -1228,6 +1237,8 @@ impl LiteCord {
         self.collapsed_synced = self.collapsed.clone();
         self.fold_save_at = None;
         self.restore_nav = nav.as_ref().map(|n| (n.guild, n.channel));
+        self.tabs = nav.as_ref().map(|n| n.tabs.clone()).unwrap_or_default();
+        self.drafts = nav.as_ref().map(|n| n.drafts.iter().cloned().collect()).unwrap_or_default();
     }
 
     /// Whether the title bar's X can hide the window in the notification
@@ -1506,6 +1517,7 @@ impl LiteCord {
         self.forward = None;
         self.profile = None;
         self.full_profile = None;
+        self.raw_view = None;
         self.pins = None;
         self.pin_confirm = None;
         // (Their answers would go out with the next account's token.)
@@ -2561,6 +2573,8 @@ impl LiteCord {
             last_channel: self.last_channel.iter().map(|(&g, &c)| (g, c)).collect(),
             collapsed: self.collapsed.iter().copied().collect(),
             channel_scroll: self.channel_scroll.iter().map(|(&g, &y)| (g, y)).collect(),
+            tabs: self.tabs.iter().copied().take(24).collect(),
+            drafts: self.drafts.iter().filter(|(_, s)| !s.trim().is_empty() && s.len() <= 2000).take(32).map(|(&c, s)| (c, s.clone())).collect(),
         };
         crate::features::save_nav(crate::features::nav_file(self.account).as_deref(), &nav);
     }
@@ -3966,6 +3980,11 @@ impl LiteCord {
         match outcome {
             rencord::ActionOutcome::RemoveMessage => self.store.remove_message(channel, msg),
             rencord::ActionOutcome::OpenUrl(url) if url.starts_with("https://") => self.ctx.open_url(egui::OpenUrl::new_tab(url)),
+            rencord::ActionOutcome::ViewRaw => {
+                if let Some(m) = self.store.message_mut(channel, msg) {
+                    self.raw_view = Some(m.clone());
+                }
+            }
             _ => {}
         }
     }
@@ -4000,6 +4019,7 @@ impl LiteCord {
         self.rencord.theme.source = Some(src.clone());
         self.rencord.save();
         if src.starts_with("https://") {
+            self.theme_file_mtime = None;
             self.theme_status = crate::i18n::trf("Loading {src}…", &[("src", &src)]);
             self.backend.send(Command::FetchTheme(src));
         } else {
@@ -4008,6 +4028,7 @@ impl LiteCord {
     }
 
     fn load_theme_file(&mut self, path: &str) {
+        self.theme_file_mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         match std::fs::read_to_string(path) {
             Ok(css) => {
                 self.theme_css = css;
@@ -4018,9 +4039,35 @@ impl LiteCord {
         self.apply_theme();
     }
 
+    /// Hot-reload a local `.css` theme file when edited on disk (polled at most
+    /// once every 2 seconds while the window is focused; zero background threads).
+    fn watch_theme_file(&mut self, ctx: &egui::Context) {
+        if self.theme_watch_at.elapsed() < Duration::from_secs(2) || !ctx.input(|i| i.focused) {
+            return;
+        }
+        self.theme_watch_at = Instant::now();
+        let Some(src) = self.rencord.theme.source.clone().filter(|s| !s.starts_with("http://") && !s.starts_with("https://")) else {
+            return;
+        };
+        let Ok(mtime) = std::fs::metadata(&src).and_then(|m| m.modified()) else {
+            return;
+        };
+        if self.theme_file_mtime == Some(mtime) {
+            return;
+        }
+        self.theme_file_mtime = Some(mtime);
+        if let Ok(css) = std::fs::read_to_string(&src) {
+            self.theme_css = css;
+            self.theme_status = crate::i18n::trf("Reloaded {src}", &[("src", &src)]);
+            self.apply_theme();
+            self.toast(crate::i18n::tr("Reloaded theme CSS"), false);
+        }
+    }
+
     pub fn clear_theme(&mut self) {
         self.rencord.theme.source = None;
         self.rencord.save();
+        self.theme_file_mtime = None;
         self.theme_css.clear();
         self.theme_input.clear();
         self.theme_status = crate::i18n::tr("Using the default theme.").into();
@@ -5187,6 +5234,7 @@ impl eframe::App for LiteCord {
         if self.nav_dirty.get().is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
             self.save_nav();
         }
+        self.watch_theme_file(ctx);
         self.save_folds_when_due(ctx);
         // Watched every frame (edges only count once), used by the message box.
         self.compose.paste_key = crate::clipboard::paste_pressed() && ctx.input(|i| i.focused);

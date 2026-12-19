@@ -588,10 +588,37 @@ enum MoreSub {
     Copy,
 }
 
+enum PaletteCmd {
+    BaseTheme(&'static str, &'static str),
+    ToggleStreamerMode,
+    ToggleDataSaver,
+    ToggleCompactChat,
+    ToggleHideChannelList,
+    ToggleHideAvatarDecorations,
+    ToggleSquareAvatars,
+    ToggleProfileThemes,
+    ToggleReducedMotion,
+    ToggleVoiceMiniWindow,
+    ToggleGameOverlay,
+    OpenSettings(crate::app::SettingsTab),
+    TogglePlugin(usize),
+}
+
 enum SwitchTo {
     Channel(Id),
     User(Id),
     Guild(Id),
+    Cmd(PaletteCmd),
+}
+
+fn palette_matches(cmd_q: &str, label: &str, sub: &str) -> bool {
+    let q = cmd_q.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    let l = label.to_lowercase();
+    let s = sub.to_lowercase();
+    q.split_whitespace().all(|w| l.contains(w) || s.contains(w))
 }
 
 impl LiteCord {
@@ -4184,37 +4211,82 @@ impl LiteCord {
     pub fn switcher_ui(&mut self, ctx: &egui::Context) {
         let Some(mut query) = self.switcher.take() else { return };
         let t = self.theme.clone();
+        let trimmed = query.trim_start();
+        let cmd_mode = trimmed.starts_with('>');
         let q = query.trim().to_lowercase();
 
         // (label, sub, avatar url, target)
         let mut items: Vec<(String, String, Option<String>, SwitchTo)> = Vec::new();
-        for id in self.store.dm_list() {
-            if let Some(c) = self.store.channels.get(&id) {
-                let avatar = match c.kind {
-                    channel_kind::GROUP_DM => Some(super::group_dm_icon(ctx, c, 64)),
-                    _ => c.recipients.first().map(|u| u.avatar_or_default(64)),
-                };
-                items.push((self.store.label(c), "Direct Message".into(), avatar, SwitchTo::Channel(id)));
+        if cmd_mode {
+            let cmd_q = trimmed.trim_start_matches('>').trim().to_lowercase();
+            let mut push_cmd = |label: String, sub: String, cmd: PaletteCmd| {
+                if palette_matches(&cmd_q, &label, &sub) {
+                    items.push((label, sub, None, SwitchTo::Cmd(cmd)));
+                }
+            };
+            for (id, name) in [("dark", "Dark"), ("ash", "Ash"), ("onyx", "Onyx"), ("light", "Light")] {
+                push_cmd(format!("Theme: {name}"), "Theme".into(), PaletteCmd::BaseTheme(id, name));
             }
-        }
-        for r in self.store.relationships.values().filter(|r| r.kind == 1) {
-            if let Some(u) = self.store.users.get(&r.id) {
-                items.push((u.display_name().to_string(), u.username.clone(), Some(u.avatar_or_default(64)), SwitchTo::User(u.id)));
+            let on_off = |on: bool| if on { "[ON]" } else { "[OFF]" }.to_string();
+            let mini_on = if self.voice.is_some() { self.voice_mini_open } else { self.voice_ui.prefs.mini_window_auto_open };
+            for (label, on, cmd) in [
+                ("Toggle Streamer Mode", self.prefs.streamer.streamer_mode, PaletteCmd::ToggleStreamerMode),
+                ("Toggle Data Saver", self.prefs.chat.data_saver, PaletteCmd::ToggleDataSaver),
+                ("Toggle Compact Chat", self.prefs.chat.compact_chat, PaletteCmd::ToggleCompactChat),
+                ("Toggle Hide Channel List", self.prefs.window.hide_channel_list, PaletteCmd::ToggleHideChannelList),
+                ("Toggle Hide Avatar Decorations", self.prefs.appearance.hide_avatar_decorations, PaletteCmd::ToggleHideAvatarDecorations),
+                ("Toggle Square Avatars", self.prefs.appearance.square_avatars, PaletteCmd::ToggleSquareAvatars),
+                ("Toggle Profile Themes", self.prefs.appearance.profile_themes, PaletteCmd::ToggleProfileThemes),
+                ("Toggle Reduced Motion", self.prefs.accessibility.reduced_motion, PaletteCmd::ToggleReducedMotion),
+                ("Toggle Voice Mini-Window", mini_on, PaletteCmd::ToggleVoiceMiniWindow),
+                ("Toggle Game Overlay", self.voice_ui.prefs.game_overlay, PaletteCmd::ToggleGameOverlay),
+            ] {
+                push_cmd(label.into(), on_off(on), cmd);
             }
-        }
-        for gid in &self.store.guild_order {
-            let Some(g) = self.store.guilds.get(gid) else { continue };
-            items.push((g.guild.name.clone(), "Server".into(), g.guild.icon_url(64), SwitchTo::Guild(*gid)));
-            for row in self.store.channel_rows(*gid) {
-                if let ChannelRow::Channel { id, name, kind, .. } = row {
-                    // (Not a channel ShowHiddenChannels lists locked.)
-                    if channel_kind::is_text(kind) && self.store.channels.get(&id).is_some_and(|c| !self.store.is_hidden(c)) {
-                        items.push((format!("#{name}"), g.guild.name.clone(), None, SwitchTo::Channel(id)));
+            for (label, tab) in [
+                ("Settings: Appearance", crate::app::SettingsTab::Appearance),
+                ("Settings: Voice & Video", crate::app::SettingsTab::VoiceVideo),
+                ("Settings: LiteMods Plugins", crate::app::SettingsTab::Plugins),
+                ("Settings: Themes", crate::app::SettingsTab::Themes),
+                ("Settings: Accessibility", crate::app::SettingsTab::Accessibility),
+                ("Settings: Keybinds", crate::app::SettingsTab::System),
+                ("Settings: About", crate::app::SettingsTab::About),
+            ] {
+                push_cmd(label.into(), "Settings".into(), PaletteCmd::OpenSettings(tab));
+            }
+            for (idx, e) in self.rencord.entries().iter().enumerate() {
+                let sub = if e.enabled { "LiteMod [ON]" } else { "LiteMod [OFF]" }.into();
+                push_cmd(format!("Mod: {}", e.meta.name), sub, PaletteCmd::TogglePlugin(idx));
+            }
+        } else {
+            for id in self.store.dm_list() {
+                if let Some(c) = self.store.channels.get(&id) {
+                    let avatar = match c.kind {
+                        channel_kind::GROUP_DM => Some(super::group_dm_icon(ctx, c, 64)),
+                        _ => c.recipients.first().map(|u| u.avatar_or_default(64)),
+                    };
+                    items.push((self.store.label(c), "Direct Message".into(), avatar, SwitchTo::Channel(id)));
+                }
+            }
+            for r in self.store.relationships.values().filter(|r| r.kind == 1) {
+                if let Some(u) = self.store.users.get(&r.id) {
+                    items.push((u.display_name().to_string(), u.username.clone(), Some(u.avatar_or_default(64)), SwitchTo::User(u.id)));
+                }
+            }
+            for gid in &self.store.guild_order {
+                let Some(g) = self.store.guilds.get(gid) else { continue };
+                items.push((g.guild.name.clone(), "Server".into(), g.guild.icon_url(64), SwitchTo::Guild(*gid)));
+                for row in self.store.channel_rows(*gid) {
+                    if let ChannelRow::Channel { id, name, kind, .. } = row {
+                        // (Not a channel ShowHiddenChannels lists locked.)
+                        if channel_kind::is_text(kind) && self.store.channels.get(&id).is_some_and(|c| !self.store.is_hidden(c)) {
+                            items.push((format!("#{name}"), g.guild.name.clone(), None, SwitchTo::Channel(id)));
+                        }
                     }
                 }
             }
+            items.retain(|(l, s, ..)| q.is_empty() || l.to_lowercase().contains(&q) || s.to_lowercase().contains(&q));
         }
-        items.retain(|(l, s, ..)| q.is_empty() || l.to_lowercase().contains(&q) || s.to_lowercase().contains(&q));
         items.truncate(60);
 
         let mut chosen: Option<usize> = None;
@@ -4230,7 +4302,12 @@ impl LiteCord {
             .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0))
             .frame(Frame::window(&ctx.style()).fill(t.bg_secondary).inner_margin(16.0).rounding(8.0))
             .show(ctx, |ui| {
-                ui.label(bold(crate::i18n::tr("Search for servers, channels or DMs")).size(13.0).color(t.header_secondary));
+                ui.horizontal(|ui| {
+                    ui.label(bold(crate::i18n::tr("Search for servers, channels or DMs")).size(13.0).color(t.header_secondary));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(crate::i18n::tr("Type > for commands")).size(12.0).color(t.text_muted));
+                    });
+                });
                 ui.add_space(6.0);
                 let r = ui.add(TextEdit::singleline(&mut query).hint_text(crate::i18n::tr("Where would you like to go?")).desired_width(f32::INFINITY).font(FontId::proportional(18.0)).margin(vec2(10.0, 10.0)));
                 r.request_focus();
@@ -4252,7 +4329,7 @@ impl LiteCord {
                 }
                 ui.add_space(8.0);
                 ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                    for (i, (label, sub, avatar, _)) in items.iter().enumerate() {
+                    for (i, (label, sub, avatar, target)) in items.iter().enumerate() {
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                         if resp.hovered() || (i == sel && (!q.is_empty() || sel > 0)) {
@@ -4262,7 +4339,9 @@ impl LiteCord {
                             resp.scroll_to_me(None);
                         }
                         let av = Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(22.0, 22.0));
-                        if avatar.is_some() || sub == "Direct Message" {
+                        if matches!(target, SwitchTo::Cmd(_)) {
+                            ui.painter().text(av.center(), Align2::CENTER_CENTER, ">", bold_font(16.0), t.accent);
+                        } else if avatar.is_some() || sub == "Direct Message" {
                             paint_avatar(ui, av, avatar.clone(), label);
                         } else {
                             super::paint_hashtag(ui.painter(), Rect::from_center_size(av.center(), vec2(18.0, 18.0)), t.text_muted);
@@ -4293,6 +4372,7 @@ impl LiteCord {
                 }
                 SwitchTo::User(id) => self.open_dm_with(id, String::new()),
                 SwitchTo::Guild(id) => self.select_guild(Some(id)),
+                SwitchTo::Cmd(cmd) => self.run_palette_cmd(cmd),
             }
             return;
         }
@@ -4300,6 +4380,90 @@ impl LiteCord {
             self.close_switcher(ctx);
         } else {
             self.switcher = Some(query);
+        }
+    }
+
+    fn run_palette_cmd(&mut self, cmd: PaletteCmd) {
+        let toast_toggle = |name: &str, on: bool| {
+            format!("{name}: {}", if on { "ON" } else { "OFF" })
+        };
+        match cmd {
+            PaletteCmd::BaseTheme(base, name) => {
+                self.prefs.appearance.theme_color = Some("none".into());
+                self.prefs.appearance.theme_follow_device = false;
+                if base != "light" {
+                    self.prefs.appearance.theme_dark = base.to_string();
+                }
+                self.save_prefs();
+                self.set_base_theme(base);
+                self.toast(format!("Theme: {name}"), false);
+            }
+            PaletteCmd::ToggleStreamerMode => {
+                self.prefs.streamer.streamer_mode = !self.prefs.streamer.streamer_mode;
+                self.save_prefs();
+                self.toast(toast_toggle("Streamer Mode", self.prefs.streamer.streamer_mode), false);
+            }
+            PaletteCmd::ToggleDataSaver => {
+                self.prefs.chat.data_saver = !self.prefs.chat.data_saver;
+                self.save_prefs();
+                self.toast(toast_toggle("Data Saver", self.prefs.chat.data_saver), false);
+            }
+            PaletteCmd::ToggleCompactChat => {
+                self.prefs.chat.compact_chat = !self.prefs.chat.compact_chat;
+                self.save_prefs();
+                self.toast(toast_toggle("Compact Chat", self.prefs.chat.compact_chat), false);
+            }
+            PaletteCmd::ToggleHideChannelList => {
+                self.toggle_channel_list();
+                self.toast(toast_toggle("Hide Channel List", self.prefs.window.hide_channel_list), false);
+            }
+            PaletteCmd::ToggleHideAvatarDecorations => {
+                self.prefs.appearance.hide_avatar_decorations = !self.prefs.appearance.hide_avatar_decorations;
+                self.save_prefs();
+                self.toast(toast_toggle("Hide Avatar Decorations", self.prefs.appearance.hide_avatar_decorations), false);
+            }
+            PaletteCmd::ToggleSquareAvatars => {
+                self.prefs.appearance.square_avatars = !self.prefs.appearance.square_avatars;
+                self.save_prefs();
+                self.toast(toast_toggle("Square Avatars", self.prefs.appearance.square_avatars), false);
+            }
+            PaletteCmd::ToggleProfileThemes => {
+                self.prefs.appearance.profile_themes = !self.prefs.appearance.profile_themes;
+                self.save_prefs();
+                self.toast(toast_toggle("Profile Themes", self.prefs.appearance.profile_themes), false);
+            }
+            PaletteCmd::ToggleReducedMotion => {
+                self.prefs.accessibility.reduced_motion = !self.prefs.accessibility.reduced_motion;
+                self.save_prefs();
+                self.toast(toast_toggle("Reduced Motion", self.prefs.accessibility.reduced_motion), false);
+            }
+            PaletteCmd::ToggleVoiceMiniWindow => {
+                if self.voice.is_some() {
+                    self.voice_mini_open = !self.voice_mini_open;
+                    self.toast(toast_toggle("Voice Mini-Window", self.voice_mini_open), false);
+                } else {
+                    self.voice_ui.prefs.mini_window_auto_open = !self.voice_ui.prefs.mini_window_auto_open;
+                    self.voice_ui.changed();
+                    self.toast(toast_toggle("Voice Mini-Window", self.voice_ui.prefs.mini_window_auto_open), false);
+                }
+            }
+            PaletteCmd::ToggleGameOverlay => {
+                self.voice_ui.prefs.game_overlay = !self.voice_ui.prefs.game_overlay;
+                self.voice_ui.changed();
+                self.toast(toast_toggle("Game Overlay", self.voice_ui.prefs.game_overlay), false);
+            }
+            PaletteCmd::OpenSettings(tab) => {
+                self.settings_tab = tab;
+                self.settings_open = true;
+            }
+            PaletteCmd::TogglePlugin(idx) => {
+                if let Some(e) = self.rencord.entries().get(idx) {
+                    let next = !e.enabled;
+                    let name = e.meta.name;
+                    self.rencord.set_enabled(idx, next);
+                    self.toast(toast_toggle(name, next), false);
+                }
+            }
         }
     }
 
@@ -4590,5 +4754,15 @@ mod tests {
         assert_eq!(returning_after(at("2026-09-19T16:01:38Z"), at("2026-11-07T13:49:38Z")), "Returning after 1 month");
         assert_eq!(returning_after(at("2026-09-19T16:01:38Z"), at("2026-12-01T00:00:00Z")), "Returning after 2 months");
         assert_eq!(returning_after(at("2026-11-20T00:00:00Z"), at("2026-12-01T00:00:00Z")), "Returning after 11 days");
+    }
+
+    #[test]
+    fn palette_matches_filters_commands() {
+        assert!(palette_matches("", "Theme: Dark", "Theme"));
+        assert!(palette_matches("dark", "Theme: Dark", "Theme"));
+        assert!(palette_matches("theme dark", "Theme: Dark", "Theme"));
+        assert!(palette_matches("  STReamer ", "Toggle Streamer Mode", "[OFF]"));
+        assert!(palette_matches("litemod on", "Mod: FakeNitro", "LiteMod [ON]"));
+        assert!(!palette_matches("onyx", "Theme: Dark", "Theme"));
     }
 }

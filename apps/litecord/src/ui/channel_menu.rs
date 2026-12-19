@@ -262,12 +262,15 @@ impl LiteCord {
                 self.ctx.copy_text(format!("https://discord.com/channels/{g}/{ch}"));
                 self.toast(crate::i18n::tr("Link copied."), false);
             }
-            ChannelAct::Tab => match self.tabs.iter().position(|&t| t == ch) {
-                Some(i) => {
-                    self.tabs.remove(i);
+            ChannelAct::Tab => {
+                match self.tabs.iter().position(|&t| t == ch) {
+                    Some(i) => {
+                        self.tabs.remove(i);
+                    }
+                    None => self.tabs.push(ch),
                 }
-                None => self.tabs.push(ch),
-            },
+                self.nav_dirty.set(Some(std::time::Instant::now()));
+            }
             ChannelAct::OpenChat => {
                 self.guild_pages.open = None;
                 self.select_channel(Some(ch));

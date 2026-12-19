@@ -1013,8 +1013,12 @@ impl LiteCord {
                     let on = id == shown;
                     let label = format!("{} {}", super::channel_icon(c.kind), self.store.label(c));
                     let text = RichText::new(label).size(13.0).color(if on { t.text_normal } else { t.text_muted });
-                    if ui.selectable_label(on, text).clicked() && !on {
+                    let resp = ui.selectable_label(on, text);
+                    if resp.clicked() && !on {
                         go = Some(id);
+                    }
+                    if resp.middle_clicked() {
+                        close = Some(id);
                     }
                     if ui.small_button("×").on_hover_text(crate::i18n::tr("Close Tab")).clicked() {
                         close = Some(id);
@@ -1026,6 +1030,7 @@ impl LiteCord {
         ui.add_space(2.0);
         if let Some(id) = close {
             self.tabs.retain(|&c| c != id);
+            self.nav_dirty.set(Some(std::time::Instant::now()));
         }
         if let Some(id) = go {
             self.current_guild = self.store.channels.get(&id).and_then(|c| c.guild_id);
@@ -5158,7 +5163,11 @@ impl LiteCord {
                 self.send_message(ch, text);
             }
         }
+        let draft_changed = self.drafts.get(&ch).map(String::as_str) != Some(draft.as_str());
         self.drafts.insert(ch, draft);
+        if draft_changed {
+            self.nav_dirty.set(Some(std::time::Instant::now()));
+        }
         if let Some(i) = remove {
             self.remove_upload(ch, i);
         }

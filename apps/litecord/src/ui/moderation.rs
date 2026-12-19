@@ -103,6 +103,7 @@ enum Dialog {
     Ban { guild: Id, user: User, reason: Option<usize>, other: String, history: u32, history_open: bool, error: bool },
     /// `count`: how many would go, for `days` (None while counting).
     Prune { guild: Id, days: u32, count: Option<Result<u64, String>> },
+    Permissions { guild: Id, user: User, channel: Option<Id> },
 }
 
 /// A request in flight and what its answer changes.
@@ -146,6 +147,7 @@ enum Pick {
     RemoveTimeout,
     Kick,
     Ban,
+    ViewPermissions,
     CopyId,
 }
 
@@ -347,10 +349,70 @@ struct Answer {
     cancel: bool,
 }
 
-/// Discord's modal over a dimmed app: title, body, then Cancel and the
-/// action button on the right. Both layers go above Server Settings.
-fn modal(ctx: &egui::Context, t: &Theme, title: &str, action: (&str, Btn, bool), body: impl FnOnce(&mut Ui)) -> Answer {
-    let mut answer = Answer::default();
+/// Effective Discord permission bits and assigned role names (highest first)
+/// for `user` in `guild` (and `channel` when it belongs to `guild`).
+fn compute_member_perms(store: &Store, guild: Id, user: Id, channel: Option<Id>) -> (u64, Vec<String>) {
+    let Some(gs) = store.guilds.get(&guild) else { return (0, Vec::new()) };
+    let member_roles: &[Id] = store
+        .members
+        .get(&(guild, user))
+        .map(|m| m.roles.as_slice())
+        .or_else(|| (store.me_id() == Some(user)).then(|| store.my_roles.get(&guild).map(Vec::as_slice)).flatten())
+        .unwrap_or(&[]);
+
+    let mut roles: Vec<&discord::model::Role> = gs
+        .guild
+        .roles
+        .iter()
+        .filter(|r| r.id != guild && member_roles.contains(&r.id))
+        .collect();
+    roles.sort_by_key(|r| (std::cmp::Reverse(r.position), r.id));
+    let role_names: Vec<String> = roles.into_iter().map(|r| r.name.clone()).collect();
+
+    if gs.guild.owner_id == Some(user) {
+        return (u64::MAX, role_names);
+    }
+
+    let mut perms: u64 = 0;
+    for r in &gs.guild.roles {
+        if r.id == guild || member_roles.contains(&r.id) {
+            perms |= r.permission_bits();
+        }
+    }
+    if perms & permissions::ADMINISTRATOR != 0 {
+        return (u64::MAX, role_names);
+    }
+
+    if let Some(ch) = channel.and_then(|id| store.channels.get(&id)).filter(|c| c.guild_id == Some(guild)) {
+        // Threads follow their parent channel's overwrites.
+        let ch = match ch.parent_id.filter(|_| channel_kind::is_thread(ch.kind)).and_then(|p| store.channels.get(&p)) {
+            Some(parent) => parent,
+            None => ch,
+        };
+        let ows = &ch.permission_overwrites;
+        if let Some(o) = ows.iter().find(|o| o.id == guild && !o.is_member()) {
+            perms &= !o.deny_bits();
+            perms |= o.allow_bits();
+        }
+        let (mut allow, mut deny) = (0u64, 0u64);
+        for o in ows.iter().filter(|o| !o.is_member() && o.id != guild && member_roles.contains(&o.id)) {
+            allow |= o.allow_bits();
+            deny |= o.deny_bits();
+        }
+        perms &= !deny;
+        perms |= allow;
+        if let Some(o) = ows.iter().find(|o| o.is_member() && o.id == user) {
+            perms &= !o.deny_bits();
+            perms |= o.allow_bits();
+        }
+    }
+
+    (perms, role_names)
+}
+
+/// Shared modal shell over a dimmed app (title, body, right-aligned footer);
+/// returns whether the dimmed backdrop was clicked.
+fn modal_shell(ctx: &egui::Context, t: &Theme, title: &str, body: impl FnOnce(&mut Ui), footer: impl FnOnce(&mut Ui)) -> bool {
     let screen = ctx.screen_rect();
     let dim = egui::Area::new(egui::Id::new("mod_dialog_dim")).order(Order::Tooltip).fixed_pos(screen.min).show(ctx, |ui| {
         let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -369,23 +431,31 @@ fn modal(ctx: &egui::Context, t: &Theme, title: &str, action: (&str, Btn, bool),
                 ui.spacing_mut().item_spacing.y = 0.0;
                 Frame::none().inner_margin(Margin { left: 24.0, right: 24.0, top: 24.0, bottom: 8.0 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(Label::new(bold(tr(title)).size(20.0).color(t.header_primary)).wrap());
+                    ui.add(Label::new(bold(title).size(20.0).color(t.header_primary)).wrap());
                     ui.add_space(16.0);
                     body(ui);
                 });
                 Frame::none().inner_margin(Margin { left: 24.0, right: 24.0, top: 16.0, bottom: 24.0 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (text, kind, enabled) = action;
-                        answer.go = button(ui, t, kind, text, enabled).clicked();
-                        answer.cancel = button(ui, t, Btn::Secondary, "Cancel", true).clicked();
-                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), footer);
                 });
             });
     });
     ctx.move_to_top(card.response.layer_id);
-    answer.cancel |= dim.inner;
+    dim.inner
+}
+
+/// Discord's modal over a dimmed app: title, body, then Cancel and the
+/// action button on the right. Both layers go above Server Settings.
+fn modal(ctx: &egui::Context, t: &Theme, title: &str, action: (&str, Btn, bool), body: impl FnOnce(&mut Ui)) -> Answer {
+    let mut answer = Answer::default();
+    let outside = modal_shell(ctx, t, tr(title), body, |ui| {
+        let (text, kind, enabled) = action;
+        answer.go = button(ui, t, kind, text, enabled).clicked();
+        answer.cancel = button(ui, t, Btn::Secondary, "Cancel", true).clicked();
+    });
+    answer.cancel |= outside;
     answer
 }
 
@@ -807,6 +877,10 @@ impl LiteCord {
                     rows.item(ui, None, &trf("Ban {name}", &[("name", &name)]), true, Pick::Ban);
                 }
                 rows.group();
+                if guild.is_some() && self.rencord.enabled(rencord::plugins::ui_plugins::PERMISSIONS_VIEWER_ID).is_some() {
+                    rows.item(ui, None, "View Permissions", false, Pick::ViewPermissions);
+                }
+                rows.group();
                 rows.item(ui, Some(icon::ID), "Copy User ID", false, Pick::CopyId);
             });
         });
@@ -994,6 +1068,11 @@ impl LiteCord {
                     self.moderation.dialog = Some(Dialog::Ban { guild: g, user, reason: None, other: String::new(), history: 3600, history_open: false, error: false });
                 }
             }
+            Pick::ViewPermissions => {
+                if let Some(g) = guild {
+                    self.moderation.dialog = Some(Dialog::Permissions { guild: g, user, channel: self.current_channel });
+                }
+            }
             Pick::CopyId => self.ctx.copy_text(uid.to_string()),
         }
     }
@@ -1179,6 +1258,81 @@ impl LiteCord {
                     send = Some((Op::Prune { guild: g, count: n }, Method::POST, format!("/guilds/{g}/prune"), Some(body), String::new()));
                 }
             }
+            Dialog::Permissions { guild, user, channel } => {
+                let (g, uid, ch_id) = (*guild, user.id, *channel);
+                let title = format!("{} — {}", tr("Permissions"), user.display_name());
+                let scope = match ch_id.and_then(|id| self.store.channels.get(&id)).filter(|c| c.guild_id == Some(g)) {
+                    Some(c) => format!("#{}", self.store.label(c)),
+                    None => self.store.guilds.get(&g).map(|gs| gs.guild.name.clone()).unwrap_or_else(|| tr("Server").into()),
+                };
+                let (bits, roles) = compute_member_perms(&self.store, g, uid, ch_id);
+                let (allowed, denied) = rencord::plugins::ui_plugins::decode_permissions(bits);
+                let green = Color32::from_rgb(0x23, 0xa5, 0x5a);
+                let muted_dot = t.text_muted.gamma_multiply(0.6);
+                let perm_row = |ui: &mut Ui, dot: Color32, name: &str, fg: Color32| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let (r, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 4.0, dot);
+                        ui.label(RichText::new(tr(name)).size(14.0).color(fg));
+                    });
+                };
+                let outside = modal_shell(
+                    ctx,
+                    &t,
+                    &title,
+                    |ui| {
+                        ui.label(RichText::new(&scope).size(13.0).color(t.text_muted));
+                        ui.add_space(12.0);
+                        if !roles.is_empty() {
+                            ui.add(Label::new(RichText::new(format!("{}: {}", tr("Roles"), roles.join(", "))).size(13.0).color(t.text_normal)).wrap());
+                            ui.add_space(10.0);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            Frame::none()
+                                .fill(overlay(0.08))
+                                .rounding(6.0)
+                                .inner_margin(Margin::symmetric(8.0, 5.0))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(format!("0x{bits:X} / {bits}")).monospace().size(12.0).color(t.header_primary));
+                                });
+                            if super::button::Button::secondary("Copy Bitmask").size(super::button::Size::Sm).show(ui, &t).clicked() {
+                                ctx.copy_text(bits.to_string());
+                            }
+                        });
+                        ui.add_space(14.0);
+                        ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new(format!("{} ({})", tr("Allowed"), allowed.len())).font(medium(13.0)).color(t.header_primary));
+                            ui.add_space(6.0);
+                            if allowed.is_empty() {
+                                ui.label(RichText::new(tr("None")).size(13.0).color(t.text_muted));
+                            } else {
+                                for name in &allowed {
+                                    perm_row(ui, green, name, t.text_normal);
+                                }
+                            }
+                            ui.add_space(12.0);
+                            ui.label(RichText::new(format!("{} ({})", tr("Denied"), denied.len())).font(medium(13.0)).color(t.text_muted));
+                            ui.add_space(6.0);
+                            if denied.is_empty() {
+                                ui.label(RichText::new(tr("None")).size(13.0).color(t.text_muted));
+                            } else {
+                                for name in &denied {
+                                    perm_row(ui, muted_dot, name, t.text_muted);
+                                }
+                            }
+                        });
+                    },
+                    |ui| {
+                        if button(ui, &t, Btn::Primary, "Close", true).clicked() {
+                            close = true;
+                        }
+                    },
+                );
+                close |= outside;
+            }
         }
         if let Some((g, days)) = recount {
             self.mod_send(Op::PruneCount { guild: g, days }, Method::GET, format!("/guilds/{g}/prune?days={days}"), None, "");
@@ -1231,5 +1385,55 @@ mod tests {
         assert_eq!(move_targets(&store, Id(10)), [Id(16), Id(14)]);
         assert_eq!(move_targets(&store, Id(16)), [Id(10), Id(14)]);
         assert!(move_targets(&store, Id(15)).is_empty(), "no Move Members where they are");
+    }
+
+    #[test]
+    fn compute_member_perms_matches_discord_hierarchy() {
+        let mut store = Store::default();
+        let manage_messages = 1u64 << 13;
+        let gid = store
+            .upsert_guild(&json!({
+                "id": "500", "name": "Server", "owner_id": "1",
+                "roles": [
+                    { "id": "500", "name": "@everyone", "permissions": (permissions::VIEW_CHANNEL | permissions::SEND_MESSAGES).to_string(), "position": 0 },
+                    { "id": "600", "name": "Moderator", "permissions": KICK_MEMBERS.to_string(), "position": 1 },
+                    { "id": "601", "name": "Helper", "permissions": manage_messages.to_string(), "position": 2 },
+                    { "id": "700", "name": "Admin", "permissions": permissions::ADMINISTRATOR.to_string(), "position": 3 },
+                ],
+                "channels": [
+                    {
+                        "id": "10", "type": 0, "name": "general", "position": 0,
+                        "permission_overwrites": [
+                            { "id": "500", "type": 0, "allow": "0", "deny": permissions::SEND_MESSAGES.to_string() },
+                            { "id": "600", "type": 0, "allow": permissions::SEND_MESSAGES.to_string(), "deny": KICK_MEMBERS.to_string() },
+                            { "id": "3", "type": 1, "allow": KICK_MEMBERS.to_string(), "deny": permissions::VIEW_CHANNEL.to_string() },
+                        ]
+                    }
+                ],
+            }))
+            .unwrap();
+
+        // Owner gets all permissions even under restrictive channel overwrites.
+        assert_eq!(compute_member_perms(&store, gid, Id(1), None), (u64::MAX, Vec::new()));
+        assert_eq!(compute_member_perms(&store, gid, Id(1), Some(Id(10))), (u64::MAX, Vec::new()));
+
+        // @everyone + assigned roles bitwise OR, sorted highest position first.
+        store.remember_member(gid, &json!({ "user": { "id": "2" }, "roles": ["600", "601"] }));
+        let (guild_bits, roles) = compute_member_perms(&store, gid, Id(2), None);
+        assert_eq!(guild_bits, permissions::VIEW_CHANNEL | permissions::SEND_MESSAGES | KICK_MEMBERS | manage_messages);
+        assert_eq!(roles, vec!["Helper".to_string(), "Moderator".to_string()]);
+
+        // Channel overwrites: @everyone deny -> role allow/deny.
+        let (ch_bits, _) = compute_member_perms(&store, gid, Id(2), Some(Id(10)));
+        assert_eq!(ch_bits, permissions::VIEW_CHANNEL | permissions::SEND_MESSAGES | manage_messages);
+
+        // Member overwrite overrides role overwrite allow/deny.
+        store.remember_member(gid, &json!({ "user": { "id": "3" }, "roles": ["600"] }));
+        let (member_bits, _) = compute_member_perms(&store, gid, Id(3), Some(Id(10)));
+        assert_eq!(member_bits, permissions::SEND_MESSAGES | KICK_MEMBERS);
+
+        // Administrator role bypasses overwrites and grants u64::MAX.
+        store.remember_member(gid, &json!({ "user": { "id": "4" }, "roles": ["700"] }));
+        assert_eq!(compute_member_perms(&store, gid, Id(4), Some(Id(10))).0, u64::MAX);
     }
 }

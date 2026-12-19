@@ -25,6 +25,7 @@ mod text_replace;
 mod translate;
 pub mod ui_plugins;
 mod unindent;
+pub mod view_raw;
 
 pub use always_trust::AlwaysTrust;
 pub use anonymise_file_names::AnonymiseFileNames;
@@ -48,8 +49,9 @@ pub use silent_message_toggle::SilentMessageToggle;
 pub use silent_typing::SilentTyping;
 pub use text_replace::TextReplace;
 pub use translate::Translate;
-pub use ui_plugins::{CallTimer, Dock, ReadAllNotificationsButton, ShowMeYourName, SpotifyController, TypingIndicator};
+pub use ui_plugins::{CallTimer, Dock, PermissionsViewer, ReadAllNotificationsButton, ShowMeYourName, SpotifyController, TypingIndicator};
 pub use unindent::Unindent;
+pub use view_raw::ViewRaw;
 
 use crate::Plugin;
 
@@ -84,5 +86,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(ShowHiddenChannels),
         Box::new(FakeNitro),
         Box::new(SpotifyController),
+        Box::new(ViewRaw),
+        Box::new(PermissionsViewer),
     ]
 }

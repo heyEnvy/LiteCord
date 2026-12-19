@@ -1089,6 +1089,10 @@ pub struct NavState {
     pub collapsed: Vec<Id>,
     /// (server or None for Home, its channel list's scroll offset in points).
     pub channel_scroll: Vec<(Option<Id>, f32)>,
+    /// Open chat tabs (up to 24).
+    pub tabs: Vec<Id>,
+    /// Unsent non-empty message drafts (up to 32 channels, max 2 KB each).
+    pub drafts: Vec<(Id, String)>,
 }
 
 /// The file an account's place is kept in: `nav.json` in its config folder,
@@ -2323,5 +2327,21 @@ mod tests {
             prefs.notifications.notification_volume = volume;
             assert_eq!(prefs.notification_gain(), gain, "{volume}");
         }
+    }
+
+    #[test]
+    fn nav_state_persists_tabs_and_drafts_and_reads_old_files() {
+        use discord::model::Id;
+        let old: super::NavState = serde_json::from_str(r#"{"guild":null,"channel":"42"}"#).unwrap();
+        assert!(old.tabs.is_empty() && old.drafts.is_empty());
+        let nav = super::NavState {
+            tabs: vec![Id(10), Id(20)],
+            drafts: vec![(Id(10), "hello draft".into())],
+            ..Default::default()
+        };
+        let raw = serde_json::to_string(&nav).unwrap();
+        let back: super::NavState = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.tabs, vec![Id(10), Id(20)]);
+        assert_eq!(back.drafts, vec![(Id(10), "hello draft".to_string())]);
     }
 }

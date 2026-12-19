@@ -501,6 +501,7 @@ impl LiteCord {
         self.fetch_wanted_badges();
         self.fetch_wanted_registry();
         self.media_viewer_ui(ctx);
+        self.raw_view_ui(ctx);
         self.camera_confirm_ui(ctx);
         self.video_fullscreen_ui(ctx);
         self.drop_overlay(ctx);
@@ -3164,6 +3165,78 @@ mod separator_tests {
         let quoted: Vec<char> = "「こんにちは」".chars().collect();
         assert_eq!(bracket_separator(&quoted, 0, false), None, "Japanese quotes stay text");
         assert_eq!(bracket_separator(&quoted, quoted.len() - 1, false), None);
+    }
+}
+
+impl LiteCord {
+    pub fn raw_view_ui(&mut self, ctx: &egui::Context) {
+        let Some(msg) = self.raw_view.clone() else { return };
+        let t = self.theme.clone();
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let bg = crate::style::backdrop(ctx, "raw_view_bg", egui::Order::Foreground, 160);
+        close |= bg.clicked();
+        let ts_ms = rencord::plugins::view_raw::snowflake_timestamp_ms(msg.id.0);
+        let ts_str = chrono::DateTime::from_timestamp_millis(ts_ms as i64)
+            .map(|dt| {
+                let local = dt.with_timezone(&chrono::Local);
+                format!("{} (UTC: {})", local.format("%Y-%m-%d %H:%M:%S%.3f"), dt.format("%Y-%m-%d %H:%M:%S%.3f"))
+            })
+            .unwrap_or_else(|| format!("{ts_ms} ms"));
+        let json_text = serde_json::to_string_pretty(&msg).unwrap_or_else(|e| format!("Failed to serialize: {e}"));
+        egui::Window::new("raw_view_modal")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size(vec2(620.0_f32.min(ctx.screen_rect().width() - 40.0), 520.0_f32.min(ctx.screen_rect().height() - 60.0)))
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .order(egui::Order::Foreground)
+            .frame(egui::Frame::window(&ctx.style()).fill(t.bg_secondary).rounding(10.0).inner_margin(16.0).stroke(egui::Stroke::new(1.0_f32, t.border_subtle)))
+            .show(ctx, |ui| {
+                ui.ctx().move_to_top(ui.layer_id());
+                ui.horizontal(|ui| {
+                    ui.label(crate::style::bold(crate::i18n::tr("View Raw Message")).size(16.0).color(t.header_primary));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("×").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(format!("ID: {}  •  Channel: {}  •  Author: {}", msg.id, msg.channel_id, msg.author.id)).monospace().size(12.0).color(t.text_muted));
+                ui.label(egui::RichText::new(format!("Created: {ts_str}")).monospace().size(12.0).color(t.text_muted));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::tr("Copy Raw Content")).clicked() {
+                        ctx.copy_text(msg.content.clone());
+                        self.toast(crate::i18n::tr("Copied raw content"), false);
+                    }
+                    if ui.button(crate::i18n::tr("Copy JSON")).clicked() {
+                        ctx.copy_text(json_text.clone());
+                        self.toast(crate::i18n::tr("Copied message JSON"), false);
+                    }
+                    if ui.button(crate::i18n::tr("Copy Message ID")).clicked() {
+                        ctx.copy_text(msg.id.to_string());
+                        self.toast(crate::i18n::tr("Copied message ID"), false);
+                    }
+                });
+                ui.add_space(8.0);
+                if !msg.content.is_empty() {
+                    ui.label(crate::style::bold(crate::i18n::tr("Raw Content")).size(13.0).color(t.header_secondary));
+                    let mut raw = msg.content.clone();
+                    egui::ScrollArea::vertical().id_salt("raw_content_scroll").max_height(90.0).show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut raw).code_editor().desired_width(f32::INFINITY).interactive(true));
+                    });
+                    ui.add_space(8.0);
+                }
+                ui.label(crate::style::bold(crate::i18n::tr("Message JSON")).size(13.0).color(t.header_secondary));
+                let mut json_buf = json_text.clone();
+                egui::ScrollArea::vertical().id_salt("raw_json_scroll").max_height(260.0).show(ui, |ui| {
+                    ui.add(egui::TextEdit::multiline(&mut json_buf).code_editor().desired_width(f32::INFINITY).interactive(true));
+                });
+            });
+        if close {
+            self.raw_view = None;
+        }
     }
 }
 

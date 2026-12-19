@@ -648,6 +648,19 @@ impl LiteCord {
                 Action::MarkServerRead => self.mark_server_read(),
             }
         }
+        if signed_in && !self.shortcuts_open && self.switcher.is_none() && !other_dialog_up(ctx) {
+            let (back, fwd) = ctx.input(|i| {
+                (
+                    i.pointer.button_pressed(egui::PointerButton::Extra1),
+                    i.pointer.button_pressed(egui::PointerButton::Extra2),
+                )
+            });
+            if back {
+                self.navigate_history(false);
+            } else if fwd {
+                self.navigate_history(true);
+            }
+        }
         if self.zoom_unsaved.is_some() {
             ctx.request_repaint_after(ZOOM_SAVE_DELAY);
         }
