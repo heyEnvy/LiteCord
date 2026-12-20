@@ -651,12 +651,16 @@ fn channel_row(ui: &mut Ui, t: &Theme, selected: bool, unread: bool, muted: bool
     let mentions = if show_buttons { 0 } else { mentions };
     // Discord shows the user count only where nothing else sits.
     let users = right.users.filter(|_| !show_buttons && mentions == 0 && !selected).map(|(n, limit)| UserLimitPill::new(ui, t, n, limit));
+    // A muted channel is dimmed, not hidden: a crossed bell where nothing else sits.
+    let bell = muted && !show_buttons && mentions == 0 && users.is_none();
     let reserve = if show_buttons {
         right.buttons as f32 * 20.0 + 9.0
     } else if mentions > 0 {
         30.0
     } else if let Some(p) = &users {
         p.width() + 12.0
+    } else if bell {
+        28.0
     } else {
         4.0
     };
@@ -669,6 +673,9 @@ fn channel_row(ui: &mut Ui, t: &Theme, selected: bool, unread: bool, muted: bool
         unread_dot(ui, t, rect);
     }
     mention_badge(ui, pos2(inner.right() - 16.0, inner.center().y), mentions);
+    if bell {
+        ui.painter().text(pos2(inner.right() - 14.0, inner.center().y), Align2::CENTER_CENTER, icon::BELL_SLASH, icon_font(16.0), t.interactive_muted);
+    }
     if let Some(p) = users {
         p.paint(ui.painter(), t, pos2(inner.right() - 8.0, inner.center().y));
     }

@@ -4254,7 +4254,8 @@ impl LiteCord {
         if sound && self.prefs.sounds_allowed() {
             self.audio.cue(crate::audio::Cue::Message, self.cue_volume());
         }
-        if reading || !self.prefs.notifications.desktop_notifications || self.prefs.streaming_hides(|p| p.streamer_no_notifications) {
+        let voice_chat = self.store.channels.get(&channel).is_some_and(|c| discord::model::channel_kind::is_voice(c.kind));
+        if reading || (voice_chat && !self.prefs.notifications.voice_chat_notifications) || !self.prefs.notifications.desktop_notifications || self.prefs.streaming_hides(|p| p.streamer_no_notifications) {
             return;
         }
         let title = match guild.and_then(|g| self.store.guilds.get(&g)) {

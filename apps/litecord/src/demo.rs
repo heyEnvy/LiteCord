@@ -20,6 +20,15 @@ const CORRO: u64 = 1003;
 const BOT: u64 = 1004;
 /// Discord's own system account (official notifications).
 const SYSTEM: u64 = 1005;
+// Commit Club's regulars (the first server, an open-source community).
+const MIRA: u64 = 1006;
+const DEVON: u64 = 1007;
+const KAI: u64 = 1008;
+const SABLE: u64 = 1009;
+const TOFU: u64 = 1010;
+const JUNIPER: u64 = 1011;
+/// Commit Club's CI bot.
+const PATCHBOT: u64 = 1012;
 
 const G_RUST: u64 = 10;
 const C_RUST_TEXT: u64 = 11;
@@ -70,11 +79,18 @@ fn user(id: u64) -> Value {
         CORRO => ("corro", "Corro the Unsafe Rusturchin", false, "0005"),
         BOT => ("litemods-bot", "LiteMods Bot", true, "0002"),
         SYSTEM => ("discord", "Discord", false, "0000"),
+        MIRA => ("mira.dev", "Mira", false, "0004"),
+        DEVON => ("devonk", "Devon", false, "0001"),
+        KAI => ("kai.rs", "Kai", false, "0000"),
+        SABLE => ("sable", "Sable", false, "0003"),
+        TOFU => ("tofu_byte", "tofu", false, "0002"),
+        JUNIPER => ("juniper", "Juniper", false, "0006"),
+        PATCHBOT => ("patchbot", "Patchbot", true, "0004"),
         _ => ("someone", "Someone", false, "0"),
     };
     // Server tags (the chip after the name).
     let tag = match id {
-        ME | FERRIS => Some((G_RUST, "RUST")),
+        ME | FERRIS | MIRA | KAI => Some((G_RUST, "CLUB")),
         CORRO => Some((G_VEN, "VEN")),
         _ => None,
     };
@@ -96,6 +112,13 @@ fn profile(user_id: u64, guild: Option<u64>) -> Value {
         CLIPPY => ("It looks like you're reading my bio. Would you like help with that? 📎", "he/him", 0xFEE75C),
         CORRO => ("unsafe { be_spiky() }", "they/them", 0xEB459E),
         BOT => ("I answer `ping`.", "", 0x57F287),
+        MIRA => ("Maintainer of driftwood. Mostly coffee.", "she/her", 0xE8590C),
+        DEVON => ("Windows tester by trade, Linux by choice.", "he/him", 0x3498DB),
+        KAI => ("Writes Rust, reviews everything.", "they/them", 0xEB459E),
+        SABLE => ("Docs, diagrams and the occasional mascot.", "she/her", 0xFEE75C),
+        TOFU => ("Benchmarks or it didn't happen.", "", 0x57F287),
+        JUNIPER => ("Weekend contributor.", "he/him", 0x1ABC9C),
+        PATCHBOT => ("I run the checks so you don't have to.", "", 0x57F287),
         _ => ("", "", 0x5865F2),
     };
     let roles = guild.map(|g| member_roles(user_id, g)).unwrap_or_default();
@@ -110,33 +133,44 @@ fn profile(user_id: u64, guild: Option<u64>) -> Value {
     })
 }
 
-/// Coloured roles: (Rust Lounge id, Vencord Refugees id, name, colour, position, role icon)
-const ROLES: &[(u64, u64, &str, u32, i32, Option<&str>)] = &[
-    (17, 25, "Crab", 0xE8590C, 4, Some("🦀")),
-    (18, 26, "Paperclip", 0xFEE75C, 3, Some("📎")),
-    (19, 27, "Unsafe", 0xEB459E, 2, None),
-    (40, 41, "Bots", 0x57F287, 1, None),
+/// A coloured role: (id, name, colour, position, role icon).
+type Role = (u64, &'static str, u32, i32, Option<&'static str>);
+
+/// Each server's coloured roles, in the same order (`member_roles` picks by place).
+const CLUB_ROLES: [Role; 4] = [
+    (17, "Maintainer", 0xE8590C, 4, Some("🛠️")),
+    (18, "Contributor", 0x3498DB, 3, None),
+    (19, "Reviewer", 0xEB459E, 2, None),
+    (40, "Bots", 0x57F287, 1, None),
+];
+const VEN_ROLES: [Role; 4] = [
+    (25, "Crab", 0xE8590C, 4, Some("🦀")),
+    (26, "Paperclip", 0xFEE75C, 3, Some("📎")),
+    (27, "Unsafe", 0xEB459E, 2, None),
+    (41, "Bots", 0x57F287, 1, None),
 ];
 
+fn roles(guild: u64) -> &'static [Role; 4] {
+    if guild == G_RUST { &CLUB_ROLES } else { &VEN_ROLES }
+}
+
 fn roles_json(guild: u64) -> Value {
-    let mut roles = vec![json!({ "id": guild.to_string(), "name": "@everyone", "permissions": "3072", "position": 0 })];
-    for (rust, ven, name, color, pos, emoji) in ROLES {
-        let id = if guild == G_RUST { rust } else { ven };
-        roles.push(json!({ "id": id.to_string(), "name": name, "color": color, "position": pos, "permissions": "0", "unicode_emoji": emoji }));
+    let mut all = vec![json!({ "id": guild.to_string(), "name": "@everyone", "permissions": "3072", "position": 0 })];
+    for (id, name, color, pos, emoji) in roles(guild) {
+        all.push(json!({ "id": id.to_string(), "name": name, "color": color, "position": pos, "permissions": "0", "unicode_emoji": emoji }));
     }
-    Value::Array(roles)
+    Value::Array(all)
 }
 
 fn member_roles(author: u64, guild: u64) -> Vec<String> {
     let index = match author {
-        FERRIS => 0,
-        CLIPPY => 1,
-        CORRO => 2,
-        BOT => 3,
+        FERRIS | MIRA => 0,
+        CLIPPY | DEVON | TOFU => 1,
+        CORRO | KAI | SABLE => 2,
+        BOT | PATCHBOT => 3,
         _ => return Vec::new(),
     };
-    let (rust, ven, ..) = ROLES[index];
-    vec![if guild == G_RUST { rust } else { ven }.to_string()]
+    vec![roles(guild)[index].0.to_string()]
 }
 
 /// Starting reactions on some scripted messages.
@@ -144,6 +178,14 @@ fn reactions_for(text: &str) -> Value {
     let r = |emoji: &str, count: u32, me: bool| json!({ "count": count, "me": me, "emoji": { "id": null, "name": emoji } });
     if text.starts_with("Welcome to **LiteCord**") {
         json!([r("🦀", 5, false), r("👍", 2, true)])
+    } else if text.starts_with("morning all") {
+        json!([r("🎉", 5, false), r("👀", 2, false)])
+    } else if text.starts_with("cold start went") {
+        json!([r("🔥", 3, false)])
+    } else if text.starts_with("ship it") {
+        json!([r("🚀", 6, true)])
+    } else if text.starts_with("also made a mascot") {
+        json!([r("😍", 4, false), r("🦀", 3, false)])
     } else if text.starts_with("Markdown works") {
         json!([r("🔥", 3, false)])
     } else if text.starts_with("crab rave") {
@@ -166,7 +208,7 @@ fn reaction_event(name: &str, channel: Id, msg: Id, user: u64, emoji: &str) -> (
 
 fn guild_of(channel: u64) -> Option<u64> {
     match channel {
-        11..=16 => Some(G_RUST),
+        11..=18 => Some(G_RUST),
         21..=24 => Some(G_VEN),
         _ => None,
     }
@@ -389,6 +431,22 @@ fn message(id: u64, channel: u64, author: u64, content: &str) -> Value {
         ] }]);
         return v;
     }
+    if content.starts_with("[[ci]]") {
+        // A CI bot's report on a pull request.
+        let mut v = message(id, channel, author, "");
+        v["embeds"] = json!([{
+            "type": "rich", "color": 0x57F287,
+            "title": "✅ CI passed · driftwood#482",
+            "description": "**config: merge env overrides**\nby devonk · 3 commits",
+            "fields": [
+                { "name": "Tests", "value": "1,204 passed", "inline": true },
+                { "name": "Coverage", "value": "87.4%", "inline": true },
+                { "name": "Time", "value": "3m 12s", "inline": true },
+            ],
+            "footer": { "text": "Linux · Windows · macOS" },
+        }]);
+        return v;
+    }
     if content.starts_with("[[gifv]]") {
         // A GIF link, as Discord embeds it: a looping MP4 clip ("gifv").
         let link = "https://giphy.com/gifs/xT9IgG50Fb7Mi0prBC";
@@ -482,7 +540,7 @@ fn ready() -> Value {
     // calculation hides it like the official client would.
     mod_only["permission_overwrites"] = json!([{ "id": G_VEN.to_string(), "type": 0, "allow": "0", "deny": "1024" }]);
     // A user limit, for Discord's "people / limit" pill on the row.
-    let mut hangout = chan(C_HANGOUT, 2, "Hangout", Some(C_RUST_VOICE_CAT), 0);
+    let mut hangout = chan(C_HANGOUT, 2, "Pair Programming", Some(C_RUST_VOICE_CAT), 0);
     hangout["user_limit"] = json!(5);
 
     // Dev aid: LITECORD_DEV_NITRO=2 makes you a Nitro subscriber, in the
@@ -503,6 +561,10 @@ fn ready() -> Value {
         ];
         apex = names.iter().map(|n| json!([crate::store::murmur3(n.as_bytes()), 1, 0, 1, 1, null])).collect();
     }
+    let club = |id: u64| {
+        let (status, activities) = club_presence(id);
+        json!({ "user": { "id": id.to_string() }, "status": status, "activities": activities })
+    };
     json!({
         "v": 9,
         "user": me,
@@ -510,13 +572,16 @@ fn ready() -> Value {
         "apex_experiments": { "assignments": { "1": { ME.to_string(): { "assignments": apex } } } },
         "guilds": [
             {
-                "id": G_RUST.to_string(), "name": "Rust Lounge", "icon": null, "owner_id": ME.to_string(),
+                "id": G_RUST.to_string(), "name": "Commit Club", "icon": null, "owner_id": ME.to_string(),
                 "roles": roles_json(G_RUST),
-                "voice_states": [{ "user_id": CLIPPY.to_string(), "channel_id": C_HANGOUT.to_string() }],
+                "voice_states": [
+                    { "user_id": DEVON.to_string(), "channel_id": C_HANGOUT.to_string() },
+                    { "user_id": KAI.to_string(), "channel_id": C_HANGOUT.to_string() },
+                ],
                 "channels": [
                     chan(C_RUST_TEXT, 4, "Text Channels", None, 0),
                     chan(C_GENERAL, 0, "general", Some(C_RUST_TEXT), 0),
-                    chan(C_RENCORD, 0, "litemods-dev", Some(C_RUST_TEXT), 1),
+                    chan(C_RENCORD, 0, "showcase", Some(C_RUST_TEXT), 1),
                     chan(C_LINKS, 0, "🔗・links", Some(C_RUST_TEXT), 2),
                     chan(C_GIFS, 0, "gifs", Some(C_RUST_TEXT), 3),
                     chan(C_STICKERS, 0, "stickers", Some(C_RUST_TEXT), 4),
@@ -563,6 +628,7 @@ fn ready() -> Value {
             { "user": { "id": CLIPPY.to_string() }, "status": "idle", "activities": [
                 { "type": 0, "name": "Visual Studio Code" }, { "type": 2, "name": "Spotify" } ] },
             { "user": { "id": CORRO.to_string() }, "status": "dnd", "activities": [] },
+            club(MIRA), club(DEVON), club(KAI), club(SABLE), club(TOFU), club(JUNIPER), club(PATCHBOT),
         ],
         "relationships": [
             { "id": FERRIS.to_string(), "type": 1, "user": user(FERRIS) },
@@ -573,6 +639,19 @@ fn ready() -> Value {
     })
 }
 
+/// Commit Club's regulars as Discord reports them: (status, activities).
+fn club_presence(id: u64) -> (&'static str, Value) {
+    match id {
+        MIRA => ("online", json!([{ "type": 4, "name": "Custom Status", "state": "shipping v0.9", "emoji": { "name": "🚢" } }])),
+        DEVON => ("online", json!([{ "type": 0, "name": "Visual Studio Code" }])),
+        KAI => ("dnd", json!([{ "type": 0, "name": "Neovim" }])),
+        SABLE => ("idle", json!([{ "type": 2, "name": "Spotify" }])),
+        TOFU => ("online", json!([{ "type": 4, "name": "Custom Status", "state": "running benchmarks", "emoji": { "name": "📈" } }])),
+        PATCHBOT => ("online", json!([{ "type": 0, "name": "with CI" }])),
+        _ => ("online", json!([])),
+    }
+}
+
 /// The member list Discord would stream for a server (grouped by hoisted role).
 fn member_list(guild: u64) -> Value {
     let presence = |id: u64, status: &str, activities: Value| json!({ "user": { "id": id.to_string() }, "status": status, "activities": activities });
@@ -581,22 +660,32 @@ fn member_list(guild: u64) -> Value {
         // Clippy boosts the server (the gem after the name).
         "premium_since": if id == CLIPPY { json!("2026-03-04T18:00:00+00:00") } else { Value::Null },
     } });
+    let club = |id: u64| {
+        let (status, activities) = club_presence(id);
+        member(id, status, activities)
+    };
     let group = |id: String, count: u32| json!({ "group": { "id": id, "count": count } });
-    let role = |i: usize| (if guild == G_RUST { ROLES[i].0 } else { ROLES[i].1 }).to_string();
-    let items = json!([
-        group(role(0), 1),
-        member(FERRIS, "online", json!([{ "type": 4, "name": "Custom Status", "state": "rewriting it in Rust", "emoji": { "name": "🦀" } }])),
-        group(role(1), 1),
-        member(CLIPPY, "idle", json!([{ "type": 0, "name": "Visual Studio Code" }, { "type": 2, "name": "Spotify" }])),
-        group(role(2), 1),
-        member(CORRO, "dnd", json!([])),
-        group(role(3), 1),
-        member(BOT, "online", json!([{ "type": 0, "name": "with crabs" }])),
-        group("online".into(), 1),
-        member(ME, "online", json!([{ "type": 4, "name": "Custom Status", "state": "rewriting it in Rust", "emoji": { "name": "🦀" } }])),
-    ]);
+    let role = |i: usize| roles(guild)[i].0.to_string();
+    let ferris = member(FERRIS, "online", json!([{ "type": 4, "name": "Custom Status", "state": "rewriting it in Rust", "emoji": { "name": "🦀" } }]));
+    let clippy = member(CLIPPY, "idle", json!([{ "type": 0, "name": "Visual Studio Code" }, { "type": 2, "name": "Spotify" }]));
+    let corro = member(CORRO, "dnd", json!([]));
+    let bot = member(BOT, "online", json!([{ "type": 0, "name": "with crabs" }]));
+    let me = member(ME, "online", json!([{ "type": 4, "name": "Custom Status", "state": "rewriting it in Rust", "emoji": { "name": "🦀" } }]));
+    // Commit Club has its regulars besides the demo's own three.
+    let items = if guild == G_RUST {
+        vec![
+            group(role(0), 2), club(MIRA), ferris,
+            group(role(1), 3), club(DEVON), club(TOFU), clippy,
+            group(role(2), 3), club(KAI), club(SABLE), corro,
+            group(role(3), 2), club(PATCHBOT), bot,
+            group("online".into(), 2), club(JUNIPER), me,
+        ]
+    } else {
+        vec![group(role(0), 1), ferris, group(role(1), 1), clippy, group(role(2), 1), corro, group(role(3), 1), bot, group("online".into(), 1), me]
+    };
+    let members = items.iter().filter(|i| i.get("member").is_some()).count();
     json!({
-        "guild_id": guild.to_string(), "id": "everyone", "member_count": 5, "online_count": 5,
+        "guild_id": guild.to_string(), "id": "everyone", "member_count": members, "online_count": members,
         "ops": [{ "op": "SYNC", "range": [0, 99], "items": items }],
     })
 }
@@ -695,7 +784,25 @@ fn demo_settings() -> discord::settings_proto::UserSettings {
 /// Scripted history per channel, oldest → newest.
 fn script(channel: u64) -> &'static [(u64, &'static str)] {
     match channel {
+        // Release week in an open-source community.
         C_GENERAL => &[
+            (MIRA, "morning all ☕ **v0.9.0-rc1** is tagged. If you have 10 min, try it on your setup before Friday's release"),
+            (DEVON, "on it. anything in particular you want hammered?"),
+            (MIRA, "the new config loader mostly, Windows and Linux especially"),
+            (KAI, "it's down to this now:\n```rust\nlet cfg = Config::load(\"driftwood.toml\")?\n    .merge_env(\"DRIFT_\")?;\n```"),
+            (SABLE, "oh that's so much nicer than the old builder"),
+            (TOFU, "cold start went from 1.9 s to 0.4 s on my laptop 👀"),
+            (JUNIPER, "wait, cold? not a warm cache?"),
+            (TOFU, "cold. warm is basically instant"),
+            (PATCHBOT, "[[ci]]"),
+            (DEVON, "Windows checks out too. Merging #482 after lunch unless someone objects"),
+            (KAI, "ship it 🚀"),
+            (SABLE, "[[img]] also made a mascot for the README, thoughts?"),
+            (MIRA, "it's perfect. it's going in the release notes"),
+            (TOFU, "[[sticker:1317593362869522502:4:TurtleDance]]"),
+        ],
+        // The demo's tour of LiteCord, then how to write a plugin.
+        C_RENCORD => &[
             (FERRIS, "Welcome to **LiteCord** 🦀 a native Discord client written in Rust. No Electron, no web runtime."),
             (CLIPPY, "It looks like you're trying to chat. Would you like help with that?"),
             (CORRO, "**LiteMods** is LiteCord's built-in mod system, LiteCord's own take on Vencord. Open ⚙️ → *LiteMods Plugins* to toggle things."),
@@ -709,10 +816,7 @@ fn script(channel: u64) -> &'static [(u64, &'static str)] {
             (FERRIS, "[[thread]] Plugin ideas? The thread below has them."),
             (BOT, "Say `ping` and I'll answer."),
             (CLIPPY, "[[gifv]]"),
-            (BOT, "[[token]]"),
             (CORRO, "[[sticker:823974530686648440:3:Screaming]]"),
-        ],
-        C_RENCORD => &[
             (CORRO, "# Writing a LiteMods plugin"),
             (CORRO, "Implement the `Plugin` trait. Hooks: `before_send`, `before_edit`, `message_create`, `message_update`, `message_delete`, `typing`, `message_actions`."),
             (FERRIS, "Settings are declarative (`SettingDef::bool`, `::text`, `::select`) and LiteCord renders the UI for you, like Vencord's `definePluginSettings`."),
@@ -721,6 +825,7 @@ fn script(channel: u64) -> &'static [(u64, &'static str)] {
         ],
         C_LINKS => &[
             (FERRIS, "https://www.rust-lang.org"),
+            (BOT, "[[token]]"),
             (BOT, "[[embed:rich]]"),
             (CORRO, "Mentions: <@1001> <@1002> <#12> <#13> @everyone and ||a spoiler that is long enough to show its rounded corners|| plus <t:1700000000:R>"),
             (FERRIS, "[[embed:link]]"),
@@ -738,7 +843,7 @@ fn script(channel: u64) -> &'static [(u64, &'static str)] {
             // Invite cards: a server you're not in, one you are, a voice
             // channel's, a group DM's, and one that has expired.
             (FERRIS, "come hang out with us https://discord.gg/crab-club"),
-            (CORRO, "our own server: discord.gg/rust-lounge"),
+            (CORRO, "our own server: discord.gg/commit-club"),
             (CLIPPY, "voice tonight https://discord.com/invite/voice-nook and the group chat https://discord.gg/crab-rave"),
             (FERRIS, "this one's old https://discord.gg/expired-invite"),
         ],
@@ -804,6 +909,16 @@ const FILLER: &[(u64, &str)] = &[
     (CLIPPY, "have you considered adding more lifetimes"),
 ];
 
+/// Older history in Commit Club's channels, from its regulars.
+const CLUB_FILLER: &[(u64, &str)] = &[
+    (MIRA, "triaged the backlog, a dozen good first issues are up for grabs"),
+    (DEVON, "anyone else seeing the windows runner time out?"),
+    (KAI, "left some review comments on the config PR"),
+    (SABLE, "the docs site has a dark mode now"),
+    (TOFU, "flamegraph says half of startup is parsing yaml 🙃"),
+    (JUNIPER, "my first PR got merged, thanks for the patient review!"),
+];
+
 const MESSAGE_GAP_MS: u64 = 170_000;
 const PAGE: u64 = 50;
 
@@ -823,6 +938,7 @@ fn history(channel: u64, before: Option<u64>) -> Vec<Value> {
     // Scripted lines are minutes apart; older filler is hours apart so the
     // history spans several days (and date dividers show up).
     let scripted = if before.is_none() { lines.len() as u64 } else { 0 };
+    let filler = if guild_of(channel) == Some(G_RUST) { CLUB_FILLER } else { FILLER };
     (0..count)
         .map(|k| {
             let ts = if k < scripted {
@@ -834,7 +950,7 @@ fn history(channel: u64, before: Option<u64>) -> Vec<Value> {
             let (author, text) = if before.is_none() && (k as usize) < lines.len() {
                 lines[lines.len() - 1 - k as usize]
             } else {
-                FILLER[(k as usize + depth as usize) % FILLER.len()]
+                filler[(k as usize + depth as usize) % filler.len()]
             };
             message(id, channel, author, text)
         })
@@ -881,7 +997,7 @@ fn invite_lookup(code: &str) -> (u16, Value) {
             });
             (200, v)
         }
-        "rust-lounge" => (200, server(G_RUST, "Rust Lounge", json!([]), json!({ "id": C_GENERAL.to_string(), "name": "general", "type": 0 }), 1_024, 117)),
+        "commit-club" => (200, server(G_RUST, "Commit Club", json!([]), json!({ "id": C_GENERAL.to_string(), "name": "general", "type": 0 }), 1_024, 117)),
         "voice-nook" => (200, server(72, "Voice Nook", json!([]), json!({ "id": "73", "name": "Lounge", "type": 2 }), 312, 40)),
         "crab-rave" => (200, json!({
             "type": 1, "code": code, "expires_at": null,
@@ -949,12 +1065,12 @@ impl DemoState {
 /// Background chatter in #general that exercises MessageLogger.
 async fn live_script(em: Emitter, ids: Arc<IdGen>, state: Arc<DemoState>) {
     let lines: &[(u64, &str, Then)] = &[
-        (FERRIS, "just shipped a release build, it idles at 60 MB of RAM 📉", Then::Edit("just shipped a release build, it idles at 45 MB of RAM 📉 (measured properly this time)")),
-        (CORRO, "i'm going to delete this message before anyone sees it", Then::Delete),
-        (CLIPPY, "fun fact: egui redraws only when something changes", Then::Nothing),
-        (FERRIS, "teh borrow checker is my friend", Then::Edit("the borrow checker is my friend")),
-        (CORRO, "transmute go brrr", Then::Delete),
-        (CLIPPY, "remember to run `cargo clippy` 📎", Then::Nothing),
+        (MIRA, "rc2 is building now, should be up in 10 min", Then::Edit("rc2 is up 🎉 changelog is in the release draft")),
+        (TOFU, "wait don't merge yet, i think i broke the windows path handling", Then::Delete),
+        (JUNIPER, "fun fact: the new loader never touches the yaml parser now", Then::Nothing),
+        (DEVON, "teh tests pass on windows too", Then::Edit("the tests pass on windows too")),
+        (SABLE, "ignore me, wrong channel", Then::Delete),
+        (KAI, "remember to bump the version in `Cargo.toml` 📦", Then::Nothing),
     ];
     let mut i = 0usize;
     loop {
@@ -1334,10 +1450,14 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             Command::SpotifyPlay { .. } => em.emit(Event::Error("Listen Along needs a real account (this is the demo).".into())),
             Command::SendFriendRequest { name, .. } => em.emit(Event::FriendRequest(Ok(name))),
             Command::FetchGuildProfile(guild) => {
-                let (name, tag) = if guild.0 == G_VEN { ("Vencord-ish", "VEN") } else { ("Rust Lounge", "RUST") };
+                let (name, tag, about) = if guild.0 == G_VEN {
+                    ("Vencord-ish", "VEN", "Native Discord clients and the crabs who build them.")
+                } else {
+                    ("Commit Club", "CLUB", "Open source, release weeks and good first issues.")
+                };
                 let result = discord::model::GuildProfile::deserialize(&json!({
                     "id": guild.to_string(), "name": name, "member_count": 1024, "online_count": 117,
-                    "description": "Native Discord clients and the crabs who build them.", "brand_color_primary": "#3BA5E8",
+                    "description": about, "brand_color_primary": "#3BA5E8",
                     "tag": tag, "traits": [
                         { "emoji_name": "🦀", "label": "Rust" }, { "emoji_name": "🎨", "label": "Theming" },
                         { "emoji_name": "🧩", "label": "Plugins" }, { "emoji_name": "⚡", "label": "Speed" }, { "emoji_name": "🛠️", "label": "Tools" }
@@ -1390,5 +1510,39 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             | Command::AckManual { .. }
             | Command::AckBulk(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roles_belong_to_their_server() {
+        assert_eq!(member_roles(MIRA, G_RUST), ["17"]);
+        assert_eq!(member_roles(FERRIS, G_VEN), ["25"]);
+        assert_eq!(roles_json(G_RUST)[1]["name"], "Maintainer");
+        assert_eq!(roles_json(G_VEN)[1]["name"], "Crab");
+    }
+
+    #[test]
+    fn member_list_counts_who_it_lists() {
+        assert_eq!(member_list(G_RUST)["member_count"], 12);
+        assert_eq!(member_list(G_VEN)["member_count"], 5);
+    }
+
+    #[test]
+    fn club_history_is_from_its_regulars() {
+        // An older page (the filler only), just before now.
+        let older = |channel: u64| -> Vec<u64> {
+            let before = Id::from_timestamp_ms(crate::app::now_ms() - 60_000).0;
+            history(channel, Some(before)).iter().map(|m| m["author"]["id"].as_str().unwrap().parse().unwrap()).collect()
+        };
+        for channel in [C_GENERAL, C_GIFS, C_STICKERS] {
+            let club = older(channel);
+            assert!(!club.is_empty() && club.iter().all(|a| [MIRA, DEVON, KAI, SABLE, TOFU, JUNIPER].contains(a)), "channel {channel}");
+        }
+        let ven = older(C_VEN_CHAT);
+        assert!(!ven.is_empty() && ven.iter().all(|a| [FERRIS, CORRO, CLIPPY].contains(a)));
     }
 }

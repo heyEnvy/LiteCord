@@ -3901,7 +3901,7 @@ fn display_tab(ui: &mut Ui, t: &Theme, d: &mut RoleDraft, hex: &mut String) {
         let r = ui
             .scope(|ui| {
                 ui.spacing_mut().interact_size = vec2(66.0, 50.0);
-                egui::color_picker::color_edit_button_srgb(ui, &mut arr)
+                crate::ui::color_picker::color_edit_button_srgb(ui, &mut arr)
             })
             .inner
             .on_hover_text(tr("Custom colour"));

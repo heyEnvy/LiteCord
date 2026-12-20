@@ -1461,7 +1461,7 @@ fn folder_colours(ui: &mut Ui, t: &Theme, color: &mut Option<u32>) {
         let r = ui
             .scope(|ui| {
                 ui.spacing_mut().interact_size = vec2(66.0, 50.0);
-                egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
+                crate::ui::color_picker::color_edit_button_srgb(ui, &mut rgb)
             })
             .inner
             .on_hover_text(crate::i18n::tr("Custom colour"));

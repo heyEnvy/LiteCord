@@ -25,6 +25,7 @@ mod mentions;
 pub mod plugin_search;
 pub mod search;
 pub mod select;
+pub mod color_picker;
 pub mod motion;
 pub mod message_motion;
 pub mod press;
@@ -171,9 +172,83 @@ impl LiteCord {
                     }
                 }
                 let main = self.screen == Screen::Main;
+                let layout_label = ui.painter().layout_no_wrap(crate::i18n::tr("Layout").to_string(), crate::style::medium(13.0), Color32::WHITE);
+                let layout_w = 10.0 + 16.0 + 6.0 + layout_label.size().x + 12.0;
+                // Discord's update button: (clickable once installed, a new
+                // version is out on its release page instead, tooltip).
+                let update_btn = self.updater.as_ref().and_then(|u| u.title_bar_button()).map(|ready| {
+                    let out = self.updater.as_ref().filter(|u| !u.installs()).and_then(|u| if let crate::updater::Status::Available(v) = u.status() { Some(v) } else { None });
+                    let tip = match &out {
+                        Some(version) => crate::i18n::trf("LiteCord {version} is out", &[("version", version)]),
+                        None => crate::i18n::tr(if ready { updates::READY } else { updates::DOWNLOADING }).to_string(),
+                    };
+                    (ready, out.is_some(), tip)
+                });
+                // Too narrow for the buttons beside the title? They go into one
+                // hamburger menu instead of overlapping.
+                let tools_w = if main { 8.0 + 64.0 + layout_w + 4.0 } else { 0.0 } + if update_btn.is_some() { 32.0 } else { 0.0 };
+                let title_w = location.as_ref().map_or(0.0, |(icon_url, label)| {
+                    ui.painter().layout_no_wrap(label.clone(), crate::style::medium(14.0), t.text_normal).size().x + if icon_url.is_some() { 24.0 } else { 0.0 }
+                });
+                let collapsed = tools_w > 0.0 && x - tools_w < bar.center().x + title_w / 2.0 + 12.0;
                 // Help and Inbox, left of the window buttons.
                 let mut open_inbox = None;
-                if main {
+                let mut update = false;
+                if collapsed {
+                    x -= 8.0;
+                    let r = Rect::from_center_size(pos2(x - 14.0, bar.center().y), vec2(28.0, 24.0));
+                    x -= 32.0;
+                    let menu = egui::Id::new("title_menu");
+                    let b = ui.interact(r, menu.with("btn"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let open = ui.memory(|m| m.is_popup_open(menu));
+                    if b.hovered() || open {
+                        ui.painter().rect_filled(r, 4.0, t.bg_hover);
+                    }
+                    let c = if b.hovered() || open { t.header_primary } else { t.interactive_normal };
+                    for dy in [-5.0, 0.0, 5.0] {
+                        ui.painter().rect_filled(Rect::from_center_size(r.center() + vec2(0.0, dy), vec2(14.0, 2.0)), 1.0, c);
+                    }
+                    a11y(&b, egui::WidgetType::Button, crate::i18n::tr("Menu"));
+                    if b.clicked() {
+                        ui.memory_mut(|m| m.toggle_popup(menu));
+                    }
+                    if open {
+                        let (mut picked, mut toggle_layout) = (false, false);
+                        let area = egui::Area::new(menu).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(pos2(r.right(), bar.bottom() + 4.0)).constrain(true).show(ctx, |ui| {
+                            ctx_menu_frame(&t).show(ui, |ui| {
+                                ui.set_width(200.0);
+                                if main {
+                                    if ctx_row(ui, &t, Some(icon::HELP), "Help", None, false, true).clicked() {
+                                        ctx.open_url(egui::OpenUrl::new_tab("https://support.discord.com"));
+                                        picked = true;
+                                    }
+                                    if ctx_row(ui, &t, Some(icon::INBOX), "Inbox", None, false, true).clicked() {
+                                        open_inbox = Some(pos2(r.right(), bar.bottom() + 4.0));
+                                        picked = true;
+                                    }
+                                    let label = if self.layout_editing { "Done Editing Layout" } else { "Edit Layout" };
+                                    if ctx_row(ui, &t, Some(icon::EDIT), label, None, false, true).clicked() {
+                                        toggle_layout = true;
+                                        picked = true;
+                                    }
+                                }
+                                if let Some((ready, _, tip)) = &update_btn {
+                                    if ctx_row(ui, &t, Some(icon::DOWNLOAD), tip, None, false, *ready).clicked() {
+                                        update = true;
+                                        picked = true;
+                                    }
+                                }
+                            });
+                        });
+                        if toggle_layout {
+                            self.layout_editing = !self.layout_editing;
+                        }
+                        if picked || (!b.clicked() && (area.response.clicked_elsewhere() || ui.input(|i| i.key_pressed(egui::Key::Escape)))) {
+                            ui.memory_mut(|m| m.close_popup());
+                        }
+                    }
+                }
+                if main && !collapsed {
                     x -= 8.0;
                     for (glyph, tip, which) in [(icon::HELP, "Help", 0), (icon::INBOX, "Inbox", 1)] {
                         let r = Rect::from_center_size(pos2(x - 14.0, bar.center().y), vec2(28.0, 24.0));
@@ -195,8 +270,7 @@ impl LiteCord {
                     }
                     // The layout editor (ui/layout.rs), left of them: a pen and
                     // "Layout" on a tile of its own, so it's easy to find.
-                    let label = ui.painter().layout_no_wrap(crate::i18n::tr("Layout").to_string(), crate::style::medium(13.0), Color32::WHITE);
-                    let w = 10.0 + 16.0 + 6.0 + label.size().x + 12.0;
+                    let (label, w) = (layout_label, layout_w);
                     let r = Rect::from_min_max(pos2(x - w, bar.center().y - 13.0), pos2(x, bar.center().y + 13.0));
                     x -= w + 4.0;
                     let b = ui.interact(r, egui::Id::new("title_layout"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -210,10 +284,9 @@ impl LiteCord {
                         self.layout_editing = !active;
                     }
                 }
-                // Discord's update button, green, left of them: clickable once
-                // the update is installed, greyed while it downloads.
-                let mut update = false;
-                if let Some(ready) = self.updater.as_ref().and_then(|u| u.title_bar_button()) {
+                // The update button, green, left of them: greyed while it downloads.
+                if let Some((ready, _, tip)) = update_btn.as_ref().filter(|_| !collapsed) {
+                    let ready = *ready;
                     let r = Rect::from_center_size(pos2(x - 14.0, bar.center().y), vec2(28.0, 24.0));
                     x -= 32.0;
                     let b = ui.interact(r, egui::Id::new("title_update"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -222,21 +295,13 @@ impl LiteCord {
                     }
                     let green = updates::GREEN;
                     ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::DOWNLOAD, icon_font(15.0), if ready { green } else { green.gamma_multiply(0.5) });
-                    // A copy that doesn't update itself: a new version is out,
-                    // on its release page.
-                    let out = self.updater.as_ref().filter(|u| !u.installs()).and_then(|u| if let crate::updater::Status::Available(v) = u.status() { Some(v) } else { None });
-                    let tip = match &out {
-                        Some(version) => crate::i18n::trf("LiteCord {version} is out", &[("version", version)]),
-                        None => crate::i18n::tr(if ready { updates::READY } else { updates::DOWNLOADING }).to_string(),
-                    };
-                    let clicked = ready && b.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
-                    if clicked && out.is_some() {
-                        ctx.open_url(egui::OpenUrl::new_tab(crate::updater::LATEST_PAGE));
-                    } else {
-                        update = clicked;
-                    }
+                    update = ready && b.on_hover_text(tip.as_str()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                 }
-                if update {
+                // A copy that doesn't update itself: a new version is out, on
+                // its release page.
+                if update && update_btn.as_ref().is_some_and(|(_, out, _)| *out) {
+                    ctx.open_url(egui::OpenUrl::new_tab(crate::updater::LATEST_PAGE));
+                } else if update {
                     self.install_update(ctx);
                 }
                 // Back / forward, far left (on macOS after the traffic lights,

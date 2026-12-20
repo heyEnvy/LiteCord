@@ -15,7 +15,7 @@ use crate::backend::Command;
 use crate::captcha_view::Challenge;
 use crate::style::{icon, icon_font, overlay, rgb, Theme};
 use discord::model::{AvatarDecoration, Collectibles, DisplayNameStyle, Id, Nameplate, PrimaryGuild, ProfileCollectible, ProfileEffectRef, ProfileMeta, User, UserProfile};
-use eframe::egui::{self, color_picker, pos2, vec2, Align2, Color32, FontId, Frame, Key, Margin, Order, Rect, RichText, ScrollArea, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Frame, Key, Margin, Order, Rect, RichText, ScrollArea, Sense, Stroke, Ui};
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -508,10 +508,12 @@ fn number(c: Color32) -> u32 {
 
 fn colour_picker(ui: &mut Ui, t: &Theme, label: &str, value: &mut u32) -> bool {
     ui.label(RichText::new(crate::i18n::tr(label)).size(12.0).color(t.header_secondary));
-    let mut colour = rgb(*value);
-    let changed = color_picker::color_picker_color32(ui, &mut colour, color_picker::Alpha::Opaque);
+    let c = rgb(*value);
+    let mut srgb = [c.r(), c.g(), c.b()];
+    let id = ui.next_auto_id();
+    let changed = crate::ui::color_picker::color_picker_srgb(ui, id, &mut srgb);
     if changed {
-        *value = number(colour);
+        *value = number(Color32::from_rgb(srgb[0], srgb[1], srgb[2]));
     }
     ui.add_space(8.0);
     changed

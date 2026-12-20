@@ -1835,6 +1835,10 @@ impl LiteCord {
                 crate::tray::notify("LiteCord", crate::i18n::tr("Notifications are on."));
             }
         }
+        if let Some(v) = toggle_row(ui, t, "Voice Channel Chat Notifications", "A notification for messages sent in a voice channel's chat.", self.prefs.notifications.voice_chat_notifications) {
+            self.prefs.notifications.voice_chat_notifications = v;
+            self.save_prefs();
+        }
         // (Discord's desktop app offers it on Windows only.)
         if cfg!(windows) {
             if let Some(v) = toggle_row(ui, t, "Enable Taskbar Flashing", "Flashes the app in your taskbar when you have new notifications.", self.prefs.notifications.taskbar_flashing) {
@@ -2479,7 +2483,7 @@ impl LiteCord {
             ui.label(RichText::new(crate::i18n::tr("Custom colour")).font(crate::style::medium(16.0)).color(t.header_primary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().interact_size = vec2(56.0, 32.0);
-                if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                if crate::ui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
                     new_choice = Some(Some(format!("custom:#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])));
                     custom_picked = true;
                 }
@@ -2806,9 +2810,9 @@ impl LiteCord {
                     ui.spacing_mut().interact_size = vec2(56.0, 32.0);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if colors == 2 {
-                        color_picked |= egui::color_picker::color_edit_button_srgb(ui, &mut self.prefs.typing_fx.typing_color_b).changed();
+                        color_picked |= crate::ui::color_picker::color_edit_button_srgb(ui, &mut self.prefs.typing_fx.typing_color_b).changed();
                     }
-                    color_picked |= egui::color_picker::color_edit_button_srgb(ui, &mut self.prefs.typing_fx.typing_color_a).changed();
+                    color_picked |= crate::ui::color_picker::color_edit_button_srgb(ui, &mut self.prefs.typing_fx.typing_color_a).changed();
                 });
             });
             ui.add_space(16.0);
@@ -2849,7 +2853,7 @@ impl LiteCord {
                     // Unset: the theme's own colour, shown as it is now.
                     let shown = if label == "Text colour" { t.text_normal } else { t.text_muted };
                     let mut rgb = value.unwrap_or([shown.r(), shown.g(), shown.b()]);
-                    if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                    if crate::ui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
                         *value = Some(rgb);
                         color_picked = true;
                     }

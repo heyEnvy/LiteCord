@@ -745,6 +745,8 @@ pub struct NotificationPrefs {
     /// arrives while LiteCord isn't the window in use (Discord's "Enable
     /// Taskbar Flashing", on by default as there).
     pub taskbar_flashing: bool,
+    /// Windows notifications for messages in a voice channel's chat (off by default).
+    pub voice_chat_notifications: bool,
     /// Sounds: a new DM or mention, one in the channel you're reading, an incoming call.
     pub sound_message: bool,
     pub sound_current_channel: bool,
@@ -766,6 +768,7 @@ impl Default for NotificationPrefs {
     fn default() -> Self {
         Self {
             desktop_notifications: true,
+            voice_chat_notifications: false,
             unread_badge: true,
             taskbar_flashing: true,
             sound_message: true,
