@@ -409,6 +409,8 @@ pub struct LiteCord {
     /// The widest a chat row's pictures could be drawn this frame (see
     /// `attachments_ui`), for decoding the ones ahead of the scroll.
     pub picture_w: std::cell::Cell<f32>,
+    /// Text attachments (.txt) by URL: None while downloading.
+    pub text_previews: std::cell::RefCell<HashMap<String, Option<std::sync::Arc<str>>>>,
     /// The bot button / select / form whose answer LiteCord is waiting for.
     pub interaction: Option<crate::ui::interactions::PendingInteraction>,
     /// The message under which "This interaction failed" shows.
@@ -569,7 +571,7 @@ pub struct LiteCord {
     /// Your Discord settings (settings-proto), for Settings to read and change.
     pub account_proto: discord::settings_proto::RawSettings,
     /// The main window (0 until it exists), and what its taskbar badge shows.
-    hwnd: isize,
+    pub(crate) hwnd: isize,
     badge: crate::tray::Badge,
     badge_at: Option<Instant>,
     /// The window had a taskbar button when the badge was last looked at.
@@ -761,6 +763,9 @@ impl LiteCord {
         crate::features::apply_zoom(&cc.egui_ctx, prefs.window.zoom);
         crate::features::own_zoom_keys(&cc.egui_ctx);
         crate::features::apply_prefs(&prefs);
+        if !crate::app_icon::is_built_in() {
+            crate::app_icon::show_on_window(&cc.egui_ctx);
+        }
         // Kept from the last run, like Discord's MediaEngineStore.
         let (self_mute, self_deaf) = (prefs.self_mute, prefs.self_deaf);
         let Launch { accounts, session } = launch;
@@ -910,6 +915,7 @@ impl LiteCord {
             fake_nitro_text: Default::default(),
             markup_wrapped: Default::default(),
             picture_w: Default::default(),
+            text_previews: Default::default(),
             interaction: None,
             interaction_failed: None,
             bot_modal: None,
@@ -1885,6 +1891,12 @@ impl LiteCord {
                     (_, Err(e)) => log::warn!("voice cue: couldn't download {url}: {e}"),
                     _ => {}
                 }
+            }
+            Event::Bytes { url, result } if self.text_previews.borrow().contains_key(&url) => {
+                let text: std::sync::Arc<str> = result
+                    .map(|b| String::from_utf8_lossy(&b[..b.len().min(1 << 20)]).into_owned().into())
+                    .unwrap_or_else(|_| std::sync::Arc::from(""));
+                self.text_previews.borrow_mut().insert(url, Some(text));
             }
             Event::Bytes { url, result } => match result {
                 Ok(bytes) => {

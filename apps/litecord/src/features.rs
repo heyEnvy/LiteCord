@@ -839,6 +839,9 @@ pub struct AppearancePrefs {
     /// A colour theme of its own for some servers, by server id: the same choices as
     /// `theme_color` ("none", "preset:<id>" or RGB). A server without one uses `theme_color`.
     pub server_colour_themes: std::collections::BTreeMap<String, String>,
+    /// The window and tray icon (see `app_icon`): empty for the built-in
+    /// one, `#rrggbb` for a coloured tile, `custom` for your own picture.
+    pub app_icon: String,
 }
 
 impl AppearancePrefs {
@@ -874,6 +877,7 @@ impl Default for AppearancePrefs {
             ui_density: 1,
             toast_seconds: 5,
             server_colour_themes: Default::default(),
+            app_icon: String::new(),
         }
     }
 }
@@ -1194,6 +1198,7 @@ pub fn apply_prefs(prefs: &LocalPrefs) {
     crate::ui::PROFILE_THEMES.store(prefs.appearance.profile_themes, Relaxed);
     crate::ui::DATA_SAVER.store(prefs.chat.data_saver, Relaxed);
     crate::ui::SQUARE_AVATARS.store(prefs.appearance.square_avatars, Relaxed);
+    crate::app_icon::set(&prefs.appearance.app_icon);
     crate::ui::HIDE_AVATAR_DECORATIONS.store(prefs.appearance.hide_avatar_decorations, Relaxed);
     crate::ui::CUSTOM_SATURATION.store(if prefs.accessibility.saturation_custom { prefs.accessibility.saturation.clamp(0.0, 1.0) } else { 1.0 }.to_bits(), Relaxed);
     crate::ui::HIDE_INVITES.store(prefs.streaming_hides(|p| p.streamer_hide_invites), Relaxed);

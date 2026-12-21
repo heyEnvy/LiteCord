@@ -2,6 +2,7 @@
 
 mod accounts;
 mod apex;
+mod app_icon;
 mod app;
 mod cache;
 mod clipboard;
@@ -74,7 +75,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 static GLOBAL: memprof::Prof = memprof::Prof;
 
 /// Window / taskbar icon: the blurple "R" (the .exe gets it from litecord.rc).
-fn app_icon() -> egui::IconData {
+pub(crate) fn built_in_icon() -> egui::IconData {
     match image::load_from_memory(include_bytes!("../assets/icon-256.png")) {
         Ok(img) => {
             let rgba = img.to_rgba8();
@@ -130,7 +131,7 @@ fn main() -> eframe::Result<()> {
         .with_app_id("litecord")
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([940.0, 560.0])
-        .with_icon(app_icon())
+        .with_icon(built_in_icon())
         // Started at sign-in with "Start LiteCord minimized": shown without
         // taking the focus, on its way to the tray (see `LiteCord::update`).
         .with_active(!autostart::started_minimized());

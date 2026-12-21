@@ -43,9 +43,9 @@ pub enum TrayAction {
 }
 
 #[cfg(windows)]
-pub use win::{ask_other_to_show, ask_others_to_quit, cloak, flash_taskbar, from_tray, has_taskbar_button, is_foreground, notify, others_running, remove, round_corners, set_badge, set_quitting, set_tray_state, taskbar_restarted, set_window_icons, start, start_minimized, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
+pub use win::{ask_other_to_show, ask_others_to_quit, cloak, flash_taskbar, from_tray, has_taskbar_button, is_foreground, notify, others_running, remove, round_corners, set_badge, set_quitting, set_tray_state, taskbar_restarted, set_window_icons, refresh_icons, start, start_minimized, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
 #[cfg(target_os = "linux")]
-pub use linux::{remove, start};
+pub use linux::{refresh_icons, remove, start};
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn start(_: eframe::egui::Context) -> Option<Receiver<TrayAction>> {
@@ -73,6 +73,8 @@ pub fn take_keyboard_focus(_: isize) {}
 pub fn set_quitting() {}
 #[cfg(not(windows))]
 pub fn set_window_icons(_: isize) {}
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn refresh_icons(_: isize) {}
 #[cfg(not(windows))]
 pub fn notify(_: &str, _: &str) {}
 #[cfg(not(windows))]
@@ -228,6 +230,10 @@ mod linux {
     /// gets, but a few exact sizes stay crisp.
     fn icon() -> Vec<ksni::Icon> {
         static ICON: OnceLock<Vec<ksni::Icon>> = OnceLock::new();
+        // The app icon you picked, made when asked (rarely: panels keep it).
+        if let Some(img) = crate::app_icon::pixels(crate::app_icon::SIZE) {
+            return pixmaps(&image::DynamicImage::ImageRgba8(img));
+        }
         ICON.get_or_init(|| {
             let img = match image::load_from_memory(include_bytes!("../assets/icon-256.png")) {
                 Ok(img) => img,
@@ -236,6 +242,13 @@ mod linux {
                     return Vec::new();
                 }
             };
+            pixmaps(&img)
+        })
+        .clone()
+    }
+
+    /// `img` at the sizes panels ask for, as ksni takes them.
+    fn pixmaps(img: &image::DynamicImage) -> Vec<ksni::Icon> {
             [16u32, 22, 24, 32, 48]
                 .into_iter()
                 .map(|size| {
@@ -249,8 +262,15 @@ mod linux {
                     ksni::Icon { width: width as i32, height: height as i32, data }
                 })
                 .collect()
-        })
-        .clone()
+    }
+
+    /// Show the app icon you picked in the tray.
+    pub fn refresh_icons(_: isize) {
+        if let Some(slot) = TRAY.get().and_then(|t| t.lock().ok()) {
+            if let Some(handle) = slot.as_ref() {
+                let _ = handle.update(|_| {});
+            }
+        }
     }
 
     /// Start the tray icon. Picks arrive on the returned channel. `None` when
@@ -698,6 +718,13 @@ mod win {
             }
         }
 
+        /// Lay `img` (straight RGBA, `n` px square) over the drawing.
+        fn picture(&mut self, img: &image::RgbaImage) {
+            for (i, p) in img.pixels().enumerate() {
+                self.put(i % self.n, i / self.n, [p[0], p[1], p[2]], p[3] as f32 / 255.0);
+            }
+        }
+
         /// Coverage (0–255 a pixel, row by row) inked in `color`.
         fn ink(&mut self, coverage: &[u8], color: [u8; 3]) {
             for (i, &v) in coverage.iter().enumerate() {
@@ -791,7 +818,9 @@ mod win {
         let c = f / 2.0 - 0.5;
         match icon {
             Normal | Unread => {
-                if let Some(logo) = exe_icon_pixels(n) {
+                if let Some(logo) = crate::app_icon::pixels(n as u32) {
+                    cv.picture(&logo);
+                } else if let Some(logo) = exe_icon_pixels(n) {
                     for (i, p) in logo.chunks_exact(4).enumerate() {
                         cv.put(i % n, i / n, [p[2], p[1], p[0]], p[3] as f32 / 255.0);
                     }
@@ -838,15 +867,53 @@ mod win {
         cv
     }
 
+    /// The tray icons made so far, by state (0: not made yet).
+    static TRAY_ICONS: Mutex<[isize; 6]> = Mutex::new([0; 6]);
+
     /// The tray icon for `icon`, made the first time it is shown and kept
-    /// (six at most), so a state that flips often costs no drawing.
-    fn tray_icon(icon: super::TrayIcon) -> HICON {
-        static MADE: [OnceLock<isize>; 6] = [const { OnceLock::new() }; 6];
-        *MADE[icon as usize].get_or_init(|| {
+    /// (six at most) until the app icon changes, so a state that flips
+    /// often costs no drawing. Comes with the cache's lock: hold it until the
+    /// shell has the icon, as refresh_icons destroys the ones it replaces.
+    fn tray_icon(icon: super::TrayIcon) -> Option<(HICON, std::sync::MutexGuard<'static, [isize; 6]>)> {
+        let mut made = TRAY_ICONS.lock().ok()?;
+        let slot = &mut made[icon as usize];
+        if *slot == 0 {
             let n = small_icon_size();
-            // SAFETY: GDI and resource calls on objects made here; the icon is kept for good.
-            unsafe { (if icon == super::TrayIcon::Normal { exe_icon(n) } else { tray_canvas(icon, n).icon() }) as isize }
-        }) as HICON
+            let built_in = icon == super::TrayIcon::Normal && crate::app_icon::is_built_in();
+            // SAFETY: GDI and resource calls on objects made here; the icon is kept until refresh_icons.
+            *slot = unsafe { (if built_in { exe_icon(n) } else { tray_canvas(icon, n).icon() }) as isize };
+        }
+        Some((*slot as HICON, made))
+    }
+
+    /// Change the tray icon (on the tray window `h`) to `icon`'s.
+    fn show_tray_icon(h: isize, icon: super::TrayIcon) {
+        let Some((hicon, _held)) = tray_icon(icon) else { return };
+        // SAFETY: the tray window's own icon, changed in place.
+        unsafe {
+            let mut nid = icon_data(h as HWND);
+            nid.uFlags = NIF_ICON;
+            nid.hIcon = hicon;
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
+    /// Show the app icon you picked on the window, its taskbar button and the tray.
+    pub fn refresh_icons(hwnd: isize) {
+        if hwnd != 0 {
+            set_window_icons(hwnd);
+        }
+        if let Ok(mut made) = TRAY_ICONS.lock() {
+            for icon in made.iter_mut().filter(|i| **i != 0) {
+                // SAFETY: icons made by tray_icon, no longer handed out.
+                unsafe { DestroyIcon(std::mem::replace(icon, 0) as HICON) };
+            }
+        }
+        let h = TRAY_HWND.load(Ordering::Acquire);
+        let Ok(state) = STATE.lock().map(|s| s.icon()) else { return };
+        if h != 0 {
+            show_tray_icon(h, state);
+        }
     }
 
     /// What the tray shows now (the menu reads it when it opens).
@@ -862,13 +929,7 @@ mod win {
         if state.icon() == before || h == 0 {
             return;
         }
-        // SAFETY: the tray window's own icon, changed in place.
-        unsafe {
-            let mut nid = icon_data(h as HWND);
-            nid.uFlags = NIF_ICON;
-            nid.hIcon = tray_icon(state.icon());
-            Shell_NotifyIconW(NIM_MODIFY, &nid);
-        }
+        show_tray_icon(h, state.icon());
     }
 
     /// Does the window have a taskbar button now (shown, maybe minimized)?
@@ -1046,13 +1107,29 @@ mod win {
     /// The window's taskbar / Alt+Tab (big) and title (small) icons, taken
     /// from the exe's own icon at exactly the sizes Windows asks for: the
     /// one eframe sets is a single 256 px image Windows scales down roughly.
+    /// The app icon you picked is drawn at those sizes instead.
     pub fn set_window_icons(hwnd: isize) {
+        // The big and small icons set before, destroyed once replaced (not eframe's own).
+        static SET: Mutex<[isize; 2]> = Mutex::new([0; 2]);
+        let Ok(mut set) = SET.lock() else { return };
         unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
-            for (kind, cx, cy) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
-                let icon = LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_DEFAULTCOLOR);
+            for (slot, (kind, cx, cy)) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)].into_iter().enumerate() {
+                let n = GetSystemMetrics(cx).clamp(16, 256) as usize;
+                let icon = match crate::app_icon::pixels(n as u32) {
+                    Some(logo) => {
+                        let mut cv = Canvas::new(n);
+                        cv.picture(&logo);
+                        cv.icon()
+                    }
+                    None => LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_DEFAULTCOLOR) as HICON,
+                };
                 if !icon.is_null() {
                     SendMessageW(hwnd as HWND, WM_SETICON, kind as WPARAM, icon as LPARAM);
+                    let old = std::mem::replace(&mut set[slot], icon as isize);
+                    if old != 0 {
+                        DestroyIcon(old as HICON);
+                    }
                 }
             }
         }
@@ -1072,7 +1149,8 @@ mod win {
         let mut nid = icon_data(hwnd);
         nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY;
-        nid.hIcon = tray_icon(icon);
+        let held = tray_icon(icon);
+        nid.hIcon = held.as_ref().map_or(std::ptr::null_mut(), |(h, _)| *h);
         let tip = wide("LiteCord");
         for (i, c) in tip.iter().take(nid.szTip.len() - 1).enumerate() {
             nid.szTip[i] = *c;

@@ -60,7 +60,6 @@ pub struct Picture {
     data: Arc<str>,
     /// Its name in egui's image cache, which the preview draws it by.
     uri: String,
-    animated: bool,
 }
 
 /// (Every pick has a name of its own: comparing names spares comparing the
@@ -106,6 +105,8 @@ pub struct Draft {
     pub pronouns: String,
     pub bio: String,
     theme: Option<[u32; 2]>,
+    /// The main profile's banner colour (`accent_color`), free without Nitro.
+    accent: Option<u32>,
     style: Option<DisplayNameStyle>,
     avatar: Change<Picture>,
     banner: Change<Picture>,
@@ -137,6 +138,7 @@ enum Tile {
     Avatar,
     Decoration,
     NameStyle,
+    BannerColor,
     Theme,
     Banner,
     Effect,
@@ -175,6 +177,8 @@ pub struct ProfileEditor {
     drawn: u64,
     /// The open tile's popup: which, where, and the pass it opened in.
     picker: Option<(Tile, egui::Pos2, u64)>,
+    /// A picture being framed before it becomes the avatar or banner.
+    crop: Option<Crop>,
     /// Which of [`BIO_PROMPTS`] the bio box shows.
     prompt: usize,
     /// The collectibles you own, read once per opening of Settings.
@@ -191,13 +195,14 @@ pub struct ProfileEditor {
 
 impl ProfileEditor {
     pub fn popup_open(&self) -> bool {
-        self.picker.is_some()
+        self.picker.is_some() || self.crop.is_some()
     }
 
     /// Settings closed: the popup goes, and the collectibles are read again
     /// next time.
     pub fn closed(&mut self) {
         self.picker = None;
+        self.crop = None;
         self.owned = None;
     }
 
@@ -259,6 +264,9 @@ fn save_steps(guild: Option<Id>, was: &Draft, now: &Draft, worn: &[ProfileCollec
     }
     if now.pronouns != was.pronouns {
         profile.insert("pronouns".into(), json!(now.pronouns));
+    }
+    if guild.is_none() && now.accent != was.accent {
+        profile.insert("accent_color".into(), json!(now.accent));
     }
     if now.theme != was.theme {
         // (A server's theme goes back to your main one as [null, null].)
@@ -359,6 +367,7 @@ fn current(me: &User, nick: Option<String>, profile: &UserProfile, guild: Option
         pronouns: meta.and_then(|m| m.pronouns.clone()).unwrap_or_default(),
         bio: meta.and_then(|m| m.bio.clone()).unwrap_or_default(),
         theme: meta.and_then(|m| m.theme_colors.as_deref()).and_then(|c| Some([*c.first()?, *c.get(1)?])),
+        accent: if guild.is_none() { profile.accent_color() } else { None },
         style: match guild {
             Some(_) => member.and_then(|m| m.display_name_styles.clone()),
             None => me.display_name_styles.clone().or_else(|| profile.user.display_name_styles.clone()),
@@ -442,6 +451,11 @@ fn preview(me: &User, profile: &UserProfile, guild: Option<Id>, d: &Draft, tag: 
     meta.pronouns = Some(d.pronouns.clone());
     meta.bio = Some(d.bio.clone());
     meta.theme_colors = d.theme.map(|c| c.to_vec());
+    if guild.is_none() {
+        // (Both: the card falls back from the profile's to the account's.)
+        meta.accent_color = d.accent;
+        user.accent_color = d.accent;
+    }
     meta.profile_effect = d.effect.as_ref().map(|c| ProfileEffectRef { id: c.sku, sku_id: Some(c.sku) });
     p.user = user;
     (p, banner, avatar)
@@ -452,8 +466,15 @@ fn product_thumbnail(product: &Value) -> Option<String> {
     product["items"].as_array()?.iter().find_map(|i| i["thumbnailPreviewSrc"].as_str()).map(str::to_string)
 }
 
-/// Ask for an image file and keep it for the preview and the save.
-fn pick_picture(ctx: &egui::Context) -> Option<Picture> {
+/// An image file chosen for the avatar or banner.
+struct PickedFile {
+    bytes: Vec<u8>,
+    mime: &'static str,
+    animated: bool,
+}
+
+/// Ask for an image file.
+fn pick_file() -> Option<PickedFile> {
     let path = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file()?;
     let bytes = std::fs::read(&path).ok()?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
@@ -463,13 +484,117 @@ fn pick_picture(ctx: &egui::Context) -> Option<Picture> {
         "webp" => "image/webp",
         _ => "image/png",
     };
+    let animated = match mime {
+        "image/gif" => true,
+        "image/webp" => image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&bytes)).is_ok_and(|d| d.has_animation()),
+        _ => false,
+    };
+    Some(PickedFile { bytes, mime, animated })
+}
+
+/// Keep `bytes` for the preview and the save.
+fn picture(ctx: &egui::Context, bytes: Vec<u8>, mime: &str) -> Picture {
     use base64::Engine;
     let data = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
     // (A name of its own each time, as the image cache goes by name; none
     // that ends in ".gif", which the animation player would take.)
     let uri = format!("bytes://profile-draft/{}", ctx.cumulative_pass_nr());
     ctx.include_bytes(uri.clone(), bytes);
-    Some(Picture { data: data.into(), uri, animated: ext == "gif" })
+    Picture { data: data.into(), uri }
+}
+
+/// A still picture being framed before it's used, as in Discord's "Edit Image".
+pub struct Crop {
+    avatar: bool,
+    /// The picture at full size, turned upright.
+    image: image::DynamicImage,
+    /// Whether to send it as a JPEG (a photo) rather than a PNG.
+    jpeg: bool,
+    /// What the dialog draws, at most 2048 px.
+    texture: egui::TextureHandle,
+    /// 1 just covers the frame.
+    zoom: f32,
+    /// How far the picture is moved from centred, in points.
+    pan: egui::Vec2,
+}
+
+/// The frame's size in the dialog, in points. A banner is 17:6, Discord's 680 × 240.
+fn crop_frame(avatar: bool) -> egui::Vec2 {
+    if avatar {
+        vec2(280.0, 280.0)
+    } else {
+        vec2(408.0, 144.0)
+    }
+}
+
+/// The largest picture sent: Discord's avatars go up to 1024 px, banners twice 680 × 240.
+fn crop_cap(avatar: bool) -> (u32, u32) {
+    if avatar {
+        (1024, 1024)
+    } else {
+        (1360, 480)
+    }
+}
+
+/// How large a picture of `image` pixels is drawn in `frame` at `zoom`.
+fn drawn_size(image: egui::Vec2, frame: egui::Vec2, zoom: f32) -> egui::Vec2 {
+    image * (frame.x / image.x).max(frame.y / image.y) * zoom
+}
+
+/// `pan` held where the picture still covers the whole frame.
+fn clamp_pan(pan: egui::Vec2, drawn: egui::Vec2, frame: egui::Vec2) -> egui::Vec2 {
+    let room = ((drawn - frame) / 2.0).max(egui::Vec2::ZERO);
+    pan.clamp(-room, room)
+}
+
+/// The part of the picture inside the frame, in its pixels: x, y, width, height.
+fn crop_rect(image: egui::Vec2, frame: egui::Vec2, zoom: f32, pan: egui::Vec2) -> [u32; 4] {
+    let drawn = drawn_size(image, frame, zoom);
+    let scale = drawn.x / image.x;
+    let corner = (drawn - frame) / 2.0 - clamp_pan(pan, drawn, frame);
+    let w = ((frame.x / scale).round() as u32).clamp(1, image.x as u32);
+    let h = ((frame.y / scale).round() as u32).clamp(1, image.y as u32);
+    let x = ((corner.x / scale).round().max(0.0) as u32).min(image.x as u32 - w);
+    let y = ((corner.y / scale).round().max(0.0) as u32).min(image.y as u32 - h);
+    [x, y, w, h]
+}
+
+impl Crop {
+    /// Opens `file` for framing, or `None` if it can't be read.
+    fn open(ctx: &egui::Context, file: &PickedFile, avatar: bool) -> Option<Crop> {
+        use image::ImageDecoder;
+        let mut decoder = image::ImageReader::new(std::io::Cursor::new(&file.bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+        let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+        image.apply_orientation(orientation);
+        let shown = if image.width().max(image.height()) > 2048 { image.thumbnail(2048, 2048) } else { image.clone() };
+        let shown = shown.to_rgba8();
+        let pixels = egui::ColorImage::from_rgba_unmultiplied([shown.width() as usize, shown.height() as usize], shown.as_raw());
+        let texture = ctx.load_texture("profile-crop", pixels, egui::TextureOptions::LINEAR);
+        Some(Crop { avatar, image, jpeg: file.mime == "image/jpeg", texture, zoom: 1.0, pan: egui::Vec2::ZERO })
+    }
+
+    fn size(&self) -> egui::Vec2 {
+        vec2(self.image.width() as f32, self.image.height() as f32)
+    }
+
+    /// The framed part, at most [`crop_cap`], encoded as it's sent.
+    fn cropped(&self) -> Option<(Vec<u8>, &'static str)> {
+        let [x, y, w, h] = crop_rect(self.size(), crop_frame(self.avatar), self.zoom, self.pan);
+        let mut out = self.image.crop_imm(x, y, w, h);
+        let (cap_w, cap_h) = crop_cap(self.avatar);
+        if w > cap_w {
+            out = out.resize_exact(cap_w, cap_h, image::imageops::FilterType::Lanczos3);
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        if self.jpeg {
+            out.to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 92)).ok()?;
+            Some((bytes.into_inner(), "image/jpeg"))
+        } else {
+            out.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+            Some((bytes.into_inner(), "image/png"))
+        }
+    }
 }
 
 /// A tile's heading, with Discord's Nitro mark on the ones that need it.
@@ -684,6 +809,7 @@ impl LiteCord {
             }
         }
         self.profile_picker_ui(ui.ctx(), t);
+        self.crop_ui(ui.ctx(), t);
     }
 
     /// The draft of how `key`'s profile is now.
@@ -868,6 +994,21 @@ impl LiteCord {
             open = Some((Tile::NameStyle, r.left_bottom()));
         }
 
+        // Free, so not part of the Nitro tiles below. (A server profile has none.)
+        if !server {
+            tile_title(ui, t, "Banner Color", false);
+            let (r, resp) = tile(ui, vec2(ui.available_width(), 40.0), crate::i18n::tr("Banner Color"), false);
+            match shown.draft.accent {
+                Some(c) => {
+                    ui.painter().rect_filled(r, 8.0, rgb(c));
+                }
+                None => plus(ui, t, r.center()),
+            }
+            if resp.clicked() {
+                open = Some((Tile::BannerColor, r.left_bottom()));
+            }
+        }
+
         tile_title(ui, t, "Theme & Banner", true);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -943,6 +1084,7 @@ impl LiteCord {
                 match which {
                     Tile::Avatar | Tile::Banner => done |= self.picture_menu(ui, t, which),
                     Tile::Theme => self.theme_menu(ui, t),
+                    Tile::BannerColor => self.banner_color_menu(ui, t),
                     Tile::NameStyle => self.name_style_menu(ui, t),
                     Tile::Decoration | Tile::Effect | Tile::Nameplate => done |= self.cosmetic_menu(ui, t, which),
                 }
@@ -978,24 +1120,113 @@ impl LiteCord {
         if !change && !remove {
             return false;
         }
-        let new = if change {
-            let Some(p) = pick_picture(ui.ctx()) else { return true };
-            self.profile_editor.pictures.push(p.uri.clone());
-            Some(p)
-        } else {
-            None
-        };
-        // Moving pictures are a Nitro perk.
-        if new.as_ref().is_some_and(|p| p.animated) && !self.full_nitro() {
-            self.toast(crate::i18n::tr("You need Nitro to change this."), true);
-        } else {
-            // (Taking away a picture just chosen, with none saved, changes nothing.)
-            let value = if new.is_none() && !saved { None } else { Some(new) };
-            let d = &mut self.profile_editor.draft;
-            *if avatar { &mut d.avatar } else { &mut d.banner } = value;
+        if !change {
+            self.use_picture(avatar, None);
+            return true;
         }
-        self.forget_unused_pictures();
+        let Some(file) = pick_file() else { return true };
+        // Moving pictures are a Nitro perk, and used as they are: framing
+        // keeps one frame.
+        if file.animated {
+            if self.full_nitro() {
+                let p = picture(ui.ctx(), file.bytes, file.mime);
+                self.use_picture(avatar, Some(p));
+            } else {
+                self.toast(crate::i18n::tr("You need Nitro to change this."), true);
+            }
+            return true;
+        }
+        match Crop::open(ui.ctx(), &file, avatar) {
+            Some(crop) => self.profile_editor.crop = Some(crop),
+            None => self.toast(crate::i18n::tr("Couldn't open that image."), true),
+        }
         true
+    }
+
+    /// Makes `new` the draft's avatar (or banner); `None` takes it away.
+    fn use_picture(&mut self, avatar: bool, new: Option<Picture>) {
+        if let Some(p) = &new {
+            self.profile_editor.pictures.push(p.uri.clone());
+        }
+        // (Taking away a picture just chosen, with none saved, changes nothing.)
+        let value = if new.is_none() && !self.saved_picture(avatar) { None } else { Some(new) };
+        let d = &mut self.profile_editor.draft;
+        *if avatar { &mut d.avatar } else { &mut d.banner } = value;
+        self.forget_unused_pictures();
+    }
+
+    /// The "Edit Image" dialog: drag the picture and zoom it in its frame.
+    fn crop_ui(&mut self, ctx: &egui::Context, t: &Theme) {
+        let Some(crop) = &mut self.profile_editor.crop else { return };
+        let (mut apply, mut cancel) = (false, ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)));
+        let dim = super::guild_pages::modal_frame_on(ctx, t, "profile_crop", Order::Tooltip, 480.0, |ui| {
+            Frame::none().inner_margin(Margin::same(16.0)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                ui.label(RichText::new(crate::i18n::tr("Edit Image")).font(crate::style::medium(20.0)).color(t.header_primary));
+                let frame = crop_frame(crop.avatar);
+                let (area, resp) = ui.allocate_exact_size(vec2(ui.available_width(), frame.y + 48.0), Sense::drag());
+                let resp = resp.on_hover_cursor(egui::CursorIcon::Grab);
+                if resp.dragged() {
+                    crop.pan += resp.drag_delta();
+                }
+                let scroll = if resp.hovered() { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+                crop.zoom = (crop.zoom * (1.0 + scroll / 400.0)).clamp(1.0, 3.0);
+                let drawn = drawn_size(crop.size(), frame, crop.zoom);
+                crop.pan = clamp_pan(crop.pan, drawn, frame);
+                let window = Rect::from_center_size(area.center(), frame);
+                let painter = ui.painter_at(area);
+                painter.rect_filled(area, 8.0, Color32::BLACK);
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                painter.image(crop.texture.id(), Rect::from_center_size(window.center() + crop.pan, drawn), uv, Color32::WHITE);
+                // Darken what's cut away.
+                let shade = Color32::from_black_alpha(160);
+                if crop.avatar {
+                    let reach = area.size().length();
+                    painter.circle_stroke(window.center(), frame.x / 2.0 + reach / 2.0, Stroke::new(reach, shade));
+                    painter.circle_stroke(window.center(), frame.x / 2.0, Stroke::new(2.0_f32, Color32::WHITE));
+                } else {
+                    for r in [
+                        Rect::from_min_max(area.min, pos2(area.right(), window.top())),
+                        Rect::from_min_max(pos2(area.left(), window.bottom()), area.max),
+                        Rect::from_min_max(pos2(area.left(), window.top()), window.left_bottom()),
+                        Rect::from_min_max(window.right_top(), pos2(area.right(), window.bottom())),
+                    ] {
+                        painter.rect_filled(r, 0.0, shade);
+                    }
+                    painter.rect_stroke(window, 0.0, Stroke::new(2.0_f32, Color32::WHITE));
+                }
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("−").size(16.0).color(t.interactive_normal));
+                    ui.spacing_mut().slider_width = ui.available_width() - 32.0;
+                    ui.add(egui::Slider::new(&mut crop.zoom, 1.0..=3.0).show_value(false));
+                    ui.label(RichText::new("+").size(16.0).color(t.interactive_normal));
+                });
+                ui.horizontal(|ui| {
+                    if super::settings::secondary_button(ui, t, "Reset").clicked() {
+                        crop.zoom = 1.0;
+                        crop.pan = egui::Vec2::ZERO;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        apply = super::settings::primary_button(ui, t, "Apply").clicked();
+                        cancel |= super::settings::secondary_button(ui, t, "Cancel").clicked();
+                    });
+                });
+            });
+        });
+        if apply {
+            let crop = self.profile_editor.crop.take();
+            match crop.as_ref().and_then(Crop::cropped) {
+                Some((bytes, mime)) => {
+                    let avatar = crop.is_some_and(|c| c.avatar);
+                    let p = picture(ctx, bytes, mime);
+                    self.use_picture(avatar, Some(p));
+                }
+                None => self.toast(crate::i18n::tr("Couldn't open that image."), true),
+            }
+        } else if cancel || dim {
+            self.profile_editor.crop = None;
+        }
     }
 
     /// Whether the profile has its own avatar (or banner) saved.
@@ -1007,6 +1238,18 @@ impl LiteCord {
             (true, Some(_)) => p.guild_member.as_ref().is_some_and(|m| m.avatar.is_some()),
             (false, None) => p.banner_url().is_some(),
             (false, Some(_)) => p.guild_member_profile.as_ref().is_some_and(|m| m.banner.is_some()),
+        }
+    }
+
+    fn banner_color_menu(&mut self, ui: &mut Ui, t: &Theme) {
+        let d = &mut self.profile_editor.draft;
+        let mut colour = d.accent.unwrap_or(BRAND);
+        if colour_picker(ui, t, "Banner Color", &mut colour) {
+            d.accent = Some(colour);
+        }
+        // Back to Discord's own: the avatar's main colour.
+        if d.accent.is_some() && super::settings::secondary_button(ui, t, "Reset").clicked() {
+            d.accent = None;
         }
     }
 
@@ -1141,7 +1384,7 @@ mod tests {
     }
 
     fn picture(uri: &str) -> Picture {
-        Picture { data: "data:image/png;base64,AA==".into(), uri: uri.into(), animated: false }
+        Picture { data: "data:image/png;base64,AA==".into(), uri: uri.into() }
     }
 
     fn body(step: &Step) -> &Value {
@@ -1149,6 +1392,28 @@ mod tests {
             Step::Patch { body, .. } => body,
             Step::Tag(_) => panic!("not a PATCH"),
         }
+    }
+
+    #[test]
+    fn the_banner_colour_is_saved_on_the_main_profile_only() {
+        let was = Draft::default();
+        let now = Draft { accent: Some(0xff0000), ..Default::default() };
+        assert_eq!(body(&save_steps(None, &was, &now, &[])[0]), &json!({ "accent_color": 0xff0000 }));
+        assert_eq!(body(&save_steps(None, &now, &was, &[])[0]), &json!({ "accent_color": null }));
+        assert!(save_steps(Some(Id(5)), &was, &now, &[]).is_empty());
+    }
+
+    #[test]
+    fn framing_covers_the_frame_and_stays_inside_the_picture() {
+        let (picture, frame) = (vec2(2000.0, 1000.0), vec2(280.0, 280.0));
+        // Unzoomed and centred: the middle square, the picture's full height.
+        assert_eq!(crop_rect(picture, frame, 1.0, egui::Vec2::ZERO), [500, 0, 1000, 1000]);
+        // Pushed as far right as it goes, and further: the left edge.
+        assert_eq!(crop_rect(picture, frame, 1.0, vec2(10_000.0, 0.0)), [0, 0, 1000, 1000]);
+        // Zoomed in twice: half as much of it.
+        assert_eq!(crop_rect(picture, frame, 2.0, egui::Vec2::ZERO), [750, 250, 500, 500]);
+        // A wide banner frame over a tall picture takes its full width.
+        assert_eq!(crop_rect(vec2(600.0, 900.0), vec2(408.0, 144.0), 1.0, egui::Vec2::ZERO), [0, 344, 600, 212]);
     }
 
     #[test]

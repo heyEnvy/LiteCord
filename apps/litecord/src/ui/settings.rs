@@ -2364,6 +2364,103 @@ impl LiteCord {
 
     // ---- Experience -----------------------------------------------------------
 
+    /// Appearance → App Icon: the built-in icon, a coloured tile (a preset
+    /// or any colour) or a picture of your own.
+    fn app_icon_picker(&mut self, ui: &mut Ui, t: &Theme) {
+        use crate::app_icon;
+        subheading(ui, t, "App Icon");
+        note(ui, t, "The icon on LiteCord's window, taskbar button and tray. Shortcuts keep the built-in one.");
+        let choice = self.prefs.appearance.app_icon.clone();
+        let mut pick: Option<String> = None;
+        /// A 48 pt tile, outlined when it's the one in use.
+        fn icon_tile(ui: &mut Ui, selected: bool, tip: &str, image: egui::Image) -> egui::Response {
+            let (r, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+            image.paint_at(ui, r);
+            if selected {
+                ui.painter().rect_stroke(r.expand(3.0), 14.0, egui::Stroke::new(2.0_f32, ui.visuals().selection.stroke.color));
+            }
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::i18n::tr(tip))
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+            if icon_tile(ui, choice.is_empty(), "Default", egui::Image::new(super::badges::litecord_icon())).clicked() {
+                pick = Some(String::new());
+            }
+            for (name, colour) in app_icon::PRESETS {
+                let key = app_icon::colour_choice(*colour);
+                let image = egui::Image::from_bytes(format!("bytes://app-icon/{key}.svg"), app_icon::tile_svg(*colour).into_bytes());
+                if icon_tile(ui, choice == key, name, image).clicked() {
+                    pick = Some(key);
+                }
+            }
+            // Your own picture, once there is one (read once, and again after a new pick).
+            let id = egui::Id::new("app_icon_custom_texture");
+            let tex = ui.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)).unwrap_or_else(|| {
+                let tex = app_icon::custom_pixels(96).map(|img| ui.ctx().load_texture("app-icon-custom", egui::ColorImage::from_rgba_unmultiplied([96, 96], img.as_raw()), egui::TextureOptions::LINEAR));
+                ui.data_mut(|d| d.insert_temp(id, tex.clone()));
+                tex
+            });
+            if let Some(tex) = tex {
+                if icon_tile(ui, choice == app_icon::CUSTOM, "Your picture", egui::Image::new(&tex)).clicked() {
+                    pick = Some(app_icon::CUSTOM.into());
+                }
+            }
+        });
+        ui.add_space(10.0);
+        let own = app_icon::colour_of(&choice).unwrap_or(0x5865F2);
+        let mut rgb = [(own >> 16) as u8, (own >> 8) as u8, own as u8];
+        ui.horizontal(|ui| {
+            ui.set_height(36.0);
+            ui.label(RichText::new(crate::i18n::tr("Any colour")).font(crate::style::medium(16.0)).color(t.header_primary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().interact_size = vec2(56.0, 32.0);
+                if crate::ui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                    pick = Some(app_icon::colour_choice(u32::from(rgb[0]) << 16 | u32::from(rgb[1]) << 8 | u32::from(rgb[2])));
+                }
+            });
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.set_height(36.0);
+            ui.label(RichText::new(crate::i18n::tr("Your own picture")).font(crate::style::medium(16.0)).color(t.header_primary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if Button::new(ButtonKind::Secondary, crate::i18n::tr("Choose Picture")).show(ui, t).clicked() {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                        match app_icon::import(&path) {
+                            Ok(()) => {
+                                ui.data_mut(|d| d.remove::<Option<egui::TextureHandle>>(egui::Id::new("app_icon_custom_texture")));
+                                // (Already shown by import: only the pref and the window are left.)
+                                self.prefs.appearance.app_icon = app_icon::CUSTOM.into();
+                                self.save_prefs();
+                                self.show_app_icon(ui.ctx());
+                            }
+                            Err(e) => self.toast(e, true),
+                        }
+                    }
+                }
+            });
+        });
+        note(ui, t, "A square PNG, JPG or WebP, 256 × 256 to 4096 × 4096 px and up to 5 MB. Another shape is cut to its middle square.");
+        // (While the colour picker is dragged, saved once it lets go.)
+        let dirty = egui::Id::new("app_icon_unsaved");
+        let held = ui.ctx().input(|i| i.pointer.any_down());
+        if let Some(c) = pick.filter(|c| *c != choice) {
+            app_icon::set(&c);
+            self.prefs.appearance.app_icon = c;
+            self.show_app_icon(ui.ctx());
+            ui.data_mut(|d| d.insert_temp(dirty, true));
+        }
+        if !held && ui.data_mut(|d| d.remove_temp::<bool>(dirty)).is_some() {
+            self.save_prefs();
+        }
+    }
+
+    /// Put the app icon in use on the window and the tray.
+    fn show_app_icon(&self, ctx: &egui::Context) {
+        crate::tray::refresh_icons(self.hwnd);
+        crate::app_icon::show_on_window(ctx);
+    }
+
     fn appearance_tab(&mut self, ui: &mut Ui, t: &Theme) {
         let ready = matches!(self.api_results.get("us:settings"), Some(Ok(_)));
         section(ui, t, 0, "Theme");
@@ -2539,6 +2636,7 @@ impl LiteCord {
             self.prefs.appearance.hide_avatar_decorations = v;
             self.save_prefs();
         }
+        self.app_icon_picker(ui, t);
         subheading(ui, t, "Zoom Level");
         note(ui, t, "Make everything in LiteCord bigger or smaller.");
         let drag_id = egui::Id::new("zoom_slider_drag");
@@ -2976,7 +3074,10 @@ impl LiteCord {
         }
         if let Some(i) = apply_idx {
             if let Some(look) = looks.get(i).cloned() {
+                // (The app icon isn't part of a Look: older ones would reset it.)
+                let app_icon = std::mem::take(&mut self.prefs.appearance.app_icon);
                 self.prefs.appearance = look.appearance;
+                self.prefs.appearance.app_icon = app_icon;
                 self.prefs.window.layout = look.layout;
                 self.prefs.typing_fx = look.typing_fx;
                 self.rencord.theme.base = look.base_theme;

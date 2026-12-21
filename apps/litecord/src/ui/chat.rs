@@ -3051,6 +3051,8 @@ impl LiteCord {
                     actions.push(UiAction::View(attachment_view(a)));
                 }
                 r.on_hover_cursor(CursorIcon::PointingHand);
+            } else if let Some(text) = self.text_preview(a) {
+                self.text_attachment_ui(ui, a, &text);
             } else {
                 // Discord's file card: 432 px wide, 16 px padding, a 30 × 40
                 // icon, the name (16 px link) over its size (12 px muted).
@@ -3074,6 +3076,117 @@ impl LiteCord {
                     });
             }
         }
+    }
+
+    /// Cached text of a small text attachment, downloaded on first sight.
+    fn text_preview(&self, a: &Attachment) -> Option<std::sync::Arc<str>> {
+        if !is_text_attachment(a) {
+            return None;
+        }
+        let mut previews = self.text_previews.borrow_mut();
+        match previews.get(&a.url) {
+            Some(Some(t)) if !t.is_empty() => Some(t.clone()),
+            Some(_) => None,
+            None => {
+                if previews.len() >= 64 {
+                    previews.clear();
+                }
+                previews.insert(a.url.clone(), None);
+                self.backend.send(crate::backend::Command::FetchBytes(a.url.clone()));
+                None
+            }
+        }
+    }
+
+    /// Inline card for a `.txt` / `text/plain` attachment: scrollable monospace
+    /// preview above a compact footer with copy, expand and open buttons.
+    fn text_attachment_ui(&self, ui: &mut Ui, a: &Attachment, text: &str) {
+        let t = &self.theme;
+        let card_w = (ui.available_width() - 2.0).clamp(160.0, 620.0);
+        let exp_id = egui::Id::new(("txt_expand", a.id));
+        let expanded = ui.ctx().data(|d| d.get_temp::<bool>(exp_id).unwrap_or(false));
+
+        Frame::none()
+            .fill(if t.layered() { t.bg_hover } else { t.surface_high })
+            .rounding(8.0)
+            .stroke(Stroke::new(1.0_f32, t.border_subtle))
+            .show(ui, |ui| {
+                ui.set_width(card_w);
+                ui.spacing_mut().item_spacing.y = 0.0;
+
+                Frame::none()
+                    .fill(t.bg_tertiary)
+                    .rounding(Rounding { nw: 8.0, ne: 8.0, sw: 0.0, se: 0.0 })
+                    .inner_margin(Margin::symmetric(14.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.set_width((card_w - 28.0).max(80.0));
+                        ScrollArea::vertical()
+                            .id_salt(("txt_scroll", a.id))
+                            .max_height(if expanded { 420.0 } else { 150.0 })
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                let (slice, truncated) = preview_slice(text, 50_000);
+                                let mut job = egui::text::LayoutJob::single_section(
+                                    slice.to_owned(),
+                                    egui::TextFormat::simple(FontId::monospace(13.0), t.text_normal),
+                                );
+                                job.wrap = egui::text::TextWrapping {
+                                    max_width: (card_w - 42.0).max(80.0),
+                                    break_anywhere: true,
+                                    ..Default::default()
+                                };
+                                ui.label(job);
+                                if truncated {
+                                    ui.add_space(4.0);
+                                    ui.label(RichText::new("… (truncated — open file to view all)").size(11.0).color(t.text_muted));
+                                }
+                            });
+                    });
+
+                let (sep, _) = ui.allocate_exact_size(vec2(card_w, 1.0), Sense::hover());
+                ui.painter().rect_filled(sep, 0.0, t.border_subtle);
+
+                Frame::none().inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
+                    ui.set_width((card_w - 28.0).max(80.0));
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.add(egui::Hyperlink::from_label_and_url(
+                                RichText::new(&a.filename).size(14.0).color(t.header_primary),
+                                &a.url,
+                            ))
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                            ui.label(RichText::new(human_size(a.size)).size(12.0).color(t.text_muted));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let icon_btn = |ui: &mut Ui, glyph: &str, tip: &str| {
+                                let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                                if resp.hovered() {
+                                    ui.painter().rect_filled(rect, 6.0, t.bg_selected);
+                                }
+                                ui.painter().text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    glyph,
+                                    icon_font(15.0),
+                                    if resp.hovered() { t.interactive_hover } else { t.interactive_normal },
+                                );
+                                resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip).clicked()
+                            };
+                            if icon_btn(ui, icon::DOWNLOAD, "Open file") {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(&a.url));
+                            }
+                            if icon_btn(ui, if expanded { icon::CHEVRON_DOWN } else { icon::OPEN_EXTERNAL }, if expanded { "Collapse" } else { "Expand" }) {
+                                ui.ctx().data_mut(|d| d.insert_temp(exp_id, !expanded));
+                            }
+                            if icon_btn(ui, icon::COPY, "Copy text") {
+                                ui.ctx().copy_text(text.to_owned());
+                            }
+                        });
+                    });
+                });
+            });
     }
 
     /// Two or more pictures and videos as Discord's mosaic (see [`mosaic`]),
@@ -5170,8 +5283,16 @@ impl LiteCord {
         } else if send {
             let text = draft.trim().to_string();
             // Over Discord's limit the message isn't sent and stays in the box.
-            if let Some(over) = over_limit(&text, self.store.me.as_ref().and_then(|u| u.premium_type)) {
+            let over = over_limit(&text, self.store.me.as_ref().and_then(|u| u.premium_type));
+            if let (Some(over), true) = (over, self.compose.schedule.is_some_and(|(c, _)| c == ch)) {
                 self.compose.too_long = Some(over);
+            } else if over.is_some() {
+                // Too long to send: goes as message.txt, like Discord's.
+                let data = std::sync::Arc::<[u8]>::from(text.into_bytes());
+                let size = data.len() as u64;
+                self.uploads.entry(ch).or_default().push(crate::features::PendingUpload { name: "message.txt".into(), data: discord::model::UploadData::Memory(data), size, is_image: false, uri: String::new() });
+                draft.clear();
+                self.send_message(ch, String::new());
             } else if self.compose.schedule.is_some_and(|(c, _)| c == ch) {
                 if !text.is_empty() {
                     draft.clear();
@@ -5877,6 +5998,23 @@ fn chat_blocker(ui: &mut Ui, t: &crate::style::Theme, id: &'static str, glyph: O
     clicked
 }
 
+fn is_text_attachment(a: &Attachment) -> bool {
+    a.size <= 1 << 20
+        && (std::path::Path::new(&a.filename).extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+            || a.content_type.as_deref().is_some_and(|c| c.starts_with("text/plain")))
+}
+
+fn preview_slice(text: &str, max_bytes: usize) -> (&str, bool) {
+    if text.len() <= max_bytes {
+        return (text, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], true)
+}
+
 /// (length, limit) when `text` is over Discord's message limit. Discord web
 /// allows 4,000 with Nitro (premium type 2; Classic and Basic don't get it)
 /// and 2,000 otherwise, and counts as JavaScript does: UTF-16 units, so an
@@ -6002,6 +6140,25 @@ mod tests {
         assert_eq!(over_limit(&"a".repeat(2001), Some(3)), Some((2001, 2000)));
         // Counted as JavaScript counts: 1,001 emoji are 2,002 units.
         assert_eq!(over_limit(&"😀".repeat(1001), None), Some((2002, 2000)));
+    }
+
+    #[test]
+    fn text_attachments_and_preview_slicing() {
+        let att = |name: &str, ct: Option<&str>, size: u64| Attachment {
+            filename: name.into(),
+            content_type: ct.map(Into::into),
+            size,
+            ..Default::default()
+        };
+        assert!(is_text_attachment(&att("message.txt", None, 1024)));
+        assert!(is_text_attachment(&att("LOG.TXT", None, 1024)));
+        assert!(is_text_attachment(&att("notes", Some("text/plain; charset=utf-8"), 1024)));
+        assert!(!is_text_attachment(&att("photo.png", Some("image/png"), 1024)));
+        assert!(!is_text_attachment(&att("huge.txt", Some("text/plain"), (1 << 20) + 1)));
+
+        assert_eq!(preview_slice("hello", 10), ("hello", false));
+        assert_eq!(preview_slice("😀abc", 3), ("", true));
+        assert_eq!(preview_slice("😀abc", 5), ("😀a", true));
     }
 
     #[test]
