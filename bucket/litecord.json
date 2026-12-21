@@ -1,5 +1,5 @@
 {
-    "version": "1.1.4",
+    "version": "1.1.5",
     "description": "A lightweight, native Discord client written in Rust (unofficial)",
     "homepage": "https://github.com/heyEnvy/LiteCord",
     "license": {
@@ -9,8 +9,8 @@
     "notes": "Scoop keeps LiteCord up to date (scoop update litecord); a copy installed this way doesn't update itself.",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/heyEnvy/LiteCord/releases/download/v1.1.4/LiteCordSetup-1.1.4.exe#/dl.zip",
-            "hash": "e04916e0ef726fc21b97a8ab1964477ec0df2261662efb5276a2dc3f4ffba388"
+            "url": "https://github.com/heyEnvy/LiteCord/releases/download/v1.1.5/LiteCordSetup-1.1.5.exe#/dl.zip",
+            "hash": "2a59324b38446d7a620e142c6a918dbdc6ac3c3c39d7403ef5e8f757665b1066"
         }
     },
     "pre_install": "Remove-Item \"$dir\\litecord-uninstall.exe\" -ErrorAction SilentlyContinue",
