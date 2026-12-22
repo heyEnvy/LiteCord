@@ -22,9 +22,9 @@ No Electron and no browser engine: one small program that looks and feels like D
 <a href="#build-from-source">Build</a> ·
 <a href="#faq">FAQ</a>
 
-<a href="docs/ad/litecord-ad.mp4"><img src="docs/ad/litecord-ad-preview.webp" width="900" alt="Preview of the LiteCord ad: the window in 3D, the see-through look and the built-in mods"></a>
+<img src="docs/ad/litecord-ad-preview.webp" width="900" alt="Preview of the LiteCord ad: the window in 3D, the see-through look and the built-in mods">
 
-<b><a href="docs/ad/litecord-ad.mp4">▶ Watch the 30-second ad with sound</a></b> · <a href="docs/ad/litecord-ad-vertical.mp4">Vertical version</a><br>
+<b>Download the 30-second ad with sound:</b> <a href="https://github.com/heyEnvy/LiteCord/raw/main/docs/ad/litecord-ad.mp4">wide</a> or <a href="https://github.com/heyEnvy/LiteCord/raw/main/docs/ad/litecord-ad-vertical.mp4">vertical</a> (8 MB each)<br>
 <sub>Music: <a href="https://incompetech.com">"Nowhere Land" by Kevin MacLeod</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, edited to fit the video.</sub>
 
 </div>
