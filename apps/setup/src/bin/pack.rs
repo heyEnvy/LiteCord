@@ -41,6 +41,14 @@ fn main() {
     let setup_len = installer.len();
     archive::append(&mut installer, &files).expect("packing");
     std::fs::write(out, &installer).unwrap_or_else(|e| panic!("can't write {}: {e}", out.display()));
+    // 1.1.5 went out with one flipped bit in litecord.exe and refused to
+    // install: read the installer back before it can be signed or shipped.
+    let intact = read(out).starts_with(&read(setup)) && archive::verify(out, &files).is_ok();
+    if !intact {
+        let _ = std::fs::remove_file(out);
+        eprintln!("{} came out damaged and was deleted: build it again, and test this PC's memory.", out.display());
+        std::process::exit(1);
+    }
     let mb = |n: usize| n as f64 / 1048576.0;
     let unpacked: usize = programs.iter().map(|(_, bytes)| bytes.len()).sum();
     println!("{}: setup {:.1} MB + programs {:.1} MB packed into {:.1} MB", out.display(), mb(setup_len), mb(unpacked), mb(installer.len() - setup_len));

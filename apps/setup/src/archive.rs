@@ -195,6 +195,22 @@ impl Read for Reader {
     }
 }
 
+/// Check that the archive in `path` holds exactly `files`, reading it back.
+pub fn verify(path: &Path, files: &[(&str, &[u8])]) -> io::Result<()> {
+    let list = entries(path)?;
+    if list.len() != files.len() {
+        return Err(damaged());
+    }
+    for (entry, (name, data)) in list.iter().zip(files) {
+        let mut unpacked = Vec::new();
+        Reader::open(path, entry)?.read_to_end(&mut unpacked)?;
+        if entry.name != *name || unpacked != *data {
+            return Err(damaged());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,12 +232,15 @@ mod tests {
         let program: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let small = b"uninstaller".to_vec();
         let mut setup = b"MZ the installer program itself".to_vec();
-        append(&mut setup, &[("litecord.exe", &program), ("litecord-uninstall.exe", &small)]).unwrap();
+        let files: [(&str, &[u8]); 2] = [("litecord.exe", &program), ("litecord-uninstall.exe", &small)];
+        append(&mut setup, &files).unwrap();
         let path = temp_file("ok.exe", &setup);
         let list = entries(&path).unwrap();
         assert_eq!(list.iter().map(|e| (e.name.as_str(), e.size)).collect::<Vec<_>>(), [("litecord.exe", 300_000), ("litecord-uninstall.exe", 11)]);
         assert_eq!(read_all(&path, &list[0]).unwrap(), program);
         assert_eq!(read_all(&path, &list[1]).unwrap(), small);
+        assert!(verify(&path, &files).is_ok());
+        assert!(verify(&path, &files[..1]).is_err());
         // Something added after the archive (a code signature) doesn't hide it.
         let mut signed = setup.clone();
         signed.extend_from_slice(&[0u8; 9000]);
@@ -236,6 +255,7 @@ mod tests {
         broken[at] ^= 0x40;
         let broken_path = temp_file("broken.exe", &broken);
         assert!(read_all(&broken_path, &list[0]).is_err());
+        assert!(verify(&broken_path, &files).is_err());
         let _ = std::fs::remove_file(broken_path);
         let cut_path = temp_file("cut.exe", &setup[..setup.len() / 2]);
         assert!(entries(&cut_path).unwrap().is_empty());
