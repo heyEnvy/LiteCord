@@ -1073,6 +1073,11 @@ impl Store {
         })
     }
 
+    /// A chat split view can show: messages you can read (not a forum or a
+    /// voice channel, nor a request you haven't answered).
+    pub fn can_split(&self, id: Id) -> bool {
+        self.channels.get(&id).is_some_and(|c| channel_kind::is_text(c.kind) && !c.is_message_request && !self.is_hidden(c))
+    }
 
     /// A channel LiteCord may open by itself (a server's last or first
     /// channel): one you can see. While your roles there aren't known, locked
@@ -1236,6 +1241,12 @@ impl Store {
         let thread = channel_kind::is_thread(ch.kind);
         let need = if thread { SEND_IN_THREADS } else { permissions::SEND_MESSAGES };
         self.channel_perms(ch).map_or(true, |p| p & need != 0)
+    }
+
+    /// Whether you may send voice messages in a channel (DMs: yes).
+    pub fn can_send_voice_messages(&self, ch: &Channel) -> bool {
+        const NEED: u64 = permissions::ATTACH_FILES | permissions::SEND_VOICE_MESSAGES;
+        self.can_send(ch) && self.channel_perms(ch).is_none_or(|p| p & NEED == NEED)
     }
 
     /// Whether you may add new reactions in a channel (Discord's
@@ -2786,6 +2797,28 @@ mod tests {
         store.relationship_add(&json!({ "id": "2", "type": 1, "nickname": null }));
         assert_eq!(store.channel_name(Id(100)), "Pat");
         assert!(store.relationships[&Id(2)].user.is_some());
+    }
+
+    #[test]
+    fn voice_messages_need_all_their_permissions() {
+        let mut store = Store::default();
+        store.me = Some(discord::model::User { id: Id(1), ..Default::default() });
+        let everyone = (permissions::VIEW_CHANNEL | permissions::SEND_MESSAGES | permissions::ATTACH_FILES | (1u64 << 46)).to_string();
+        let denied = |id: u64, bit: u64| {
+            json!({ "id": id.to_string(), "type": 0, "name": "c", "position": id,
+                    "permission_overwrites": [{ "id": "500", "type": 0, "allow": "0", "deny": bit.to_string() }] })
+        };
+        let gid = store
+            .upsert_guild(&json!({
+                "id": "500", "name": "Server",
+                "roles": [{ "id": "500", "name": "@everyone", "permissions": everyone, "position": 0 }],
+                "channels": [denied(10, 0), denied(11, 1 << 46), denied(12, permissions::ATTACH_FILES), denied(13, permissions::SEND_MESSAGES)],
+            }))
+            .unwrap();
+        store.my_roles.insert(gid, vec![]);
+        store.add_private_channel(&json!({ "id": "100", "type": 1, "recipients": [{ "id": "2", "username": "pat" }] }));
+        let can = |id: u64| store.can_send_voice_messages(&store.channels[&Id(id)]);
+        assert_eq!([10, 11, 12, 13, 100].map(can), [true, false, false, false, true]);
     }
 
     /// "Add Reaction" follows Discord's rule: DMs yes (not Discord's system

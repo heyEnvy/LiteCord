@@ -1203,7 +1203,7 @@ impl LiteCord {
         if self.voice_ui.prefs.mini_window_auto_open {
             self.voice_mini_open = true;
         }
-        self.backend.send(Command::VoiceState { guild, channel: Some(channel), mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+        self.backend.send(Command::VoiceState { guild, channel: Some(channel), mute: self.call_muted(), deaf: self.self_deaf });
     }
 
     /// Show the call you're in: the voice channel's page (a DM call shows the DM).
@@ -1317,9 +1317,8 @@ impl LiteCord {
         self.end_streams();
         self.stop_camera();
         self.camera.focused = None;
-        if self.camera.fullscreen {
-            self.camera.fullscreen = false;
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        if std::mem::take(&mut self.camera.full) != crate::golive::Full::Off {
+            self.size_window(crate::golive::Full::Off);
         }
         if self.voice_mini_open {
             self.voice_mini_open = false;
@@ -1347,7 +1346,7 @@ impl LiteCord {
         log::info!("voice: leaving channel {}", v.channel);
         self.voice_cue(crate::audio::Cue::Leave);
         self.backend.send(Command::VoiceDisconnect);
-        self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+        self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute: self.call_muted(), deaf: self.self_deaf });
     }
 
     /// Mute / deafen changed in the user panel.
@@ -1360,8 +1359,8 @@ impl LiteCord {
         }
         if self.voice.is_some() {
             // Deafening mutes too, as in Discord's own voice states.
-            log::info!("voice: self mute {} deaf {}", self.self_mute || self.self_deaf, self.self_deaf);
-            self.backend.send(Command::VoiceSelfState { mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+            log::info!("voice: self mute {} deaf {}", self.call_muted(), self.self_deaf);
+            self.backend.send(Command::VoiceSelfState { mute: self.call_muted(), deaf: self.self_deaf });
         }
     }
 
@@ -1372,9 +1371,20 @@ impl LiteCord {
         (f.server_mute || f.server_deaf, f.server_deaf)
     }
 
+    /// Whether the call you're in has you muted: by yourself, by being deafened, or
+    /// while a voice message is recorded (which leaves your own choice as it is).
+    pub fn call_muted(&self) -> bool {
+        crate::ui::voice_messages::muted_in_call(self.self_mute || self.self_deaf, self.voice.is_some(), self.voice_messages.mutes_call())
+    }
+
     /// The mic button (user panel, call view): unmuting while deafened
     /// undeafens too, like Discord.
     pub fn toggle_self_mute(&mut self) {
+        // (A click there meant to unmute would change what comes back afterwards.)
+        if self.voice.is_some() && self.voice_messages.mutes_call() {
+            self.toast(crate::i18n::tr("You're muted in the call while you record a voice message."), false);
+            return;
+        }
         if self.self_deaf {
             self.self_deaf = false;
             self.self_mute = false;
@@ -1569,13 +1579,14 @@ impl LiteCord {
         let mut wake: Option<Duration> = None;
         let mut timed_out = false;
         let mut unheard = false;
+        let muted = self.call_muted();
         if let Some(v) = self.voice.as_mut() {
             if let Some(r) = v.rejoin.as_mut() {
                 match r.left_at {
                     None if now >= r.due => {
                         r.left_at = Some(now);
                         v.leave_pending = true;
-                        self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+                        self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute: muted, deaf: self.self_deaf });
                         wake = Some(Duration::from_millis(200));
                     }
                     None => wake = Some(r.due - now),
@@ -1583,7 +1594,7 @@ impl LiteCord {
                         log::info!("voice: rejoining ({})", r.why);
                         v.rejoin = None;
                         v.joined_at = now;
-                        self.backend.send(Command::VoiceState { guild: v.guild, channel: Some(v.channel), mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+                        self.backend.send(Command::VoiceState { guild: v.guild, channel: Some(v.channel), mute: muted, deaf: self.self_deaf });
                         wake = Some(Duration::from_millis(500));
                     }
                     Some(_) => wake = Some(Duration::from_millis(200)),
@@ -1706,7 +1717,7 @@ impl LiteCord {
                         self.voice_cue(crate::audio::Cue::Leave);
                         self.toast(crate::i18n::trf("Voice disconnected: {r}", &[("r", &r)]), true);
                         let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-                        self.backend.send(Command::VoiceState { guild, channel: None, mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+                        self.backend.send(Command::VoiceState { guild, channel: None, mute: self.call_muted(), deaf: self.self_deaf });
                     }
                     // A failure that a rejoin can't fix (the channel can't be joined the way
                     // LiteCord joins calls): say so at once instead of retrying for a minute.
@@ -2029,7 +2040,7 @@ impl LiteCord {
                 let avatar = user.and_then(|u| u.avatar_url(64));
                 let speaking = self.is_speaking(uid);
                 let (muted, deafened) = if is_me {
-                    (self.self_mute || self.self_deaf, self.self_deaf)
+                    (self.call_muted(), self.self_deaf)
                 } else {
                     let f = self.store.voice_flags_in(channel, uid);
                     (f.muted || f.deafened, f.deafened)
@@ -2039,7 +2050,7 @@ impl LiteCord {
             .collect();
 
         let t = self.theme.clone();
-        let self_mute = self.self_mute || self.self_deaf;
+        let self_mute = self.call_muted();
         let self_deaf = self.self_deaf;
         let saved_pos = self.voice_ui.prefs.mini_window_pos;
         let transparency = self.voice_ui.prefs.mini_window_transparency.clamp(0.0, 80.0);

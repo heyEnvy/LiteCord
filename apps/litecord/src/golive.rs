@@ -23,6 +23,57 @@ use std::time::{Duration, Instant};
 pub const SCREEN: &str = "\u{E7F4}";
 pub const FULLSCREEN: &str = "\u{E740}";
 pub const EXIT_FULLSCREEN: &str = "\u{E73F}";
+
+/// How far a stream or a camera grows past the call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Full {
+    #[default]
+    Off,
+    /// The whole screen but the taskbar and LiteCord's title bar: both stay
+    /// in reach.
+    Semi,
+    Screen,
+}
+
+impl Full {
+    /// What `mode`'s button leads to: that mode, or back out of it.
+    pub fn toggled(self, mode: Full) -> Full {
+        if self == mode {
+            Full::Off
+        } else {
+            mode
+        }
+    }
+
+    /// Where the picture goes in a window whose contents are `screen`.
+    pub fn area(self, screen: Rect) -> Rect {
+        if self == Full::Semi {
+            screen.with_min_y(screen.top() + crate::ui::TITLE_BAR)
+        } else {
+            screen
+        }
+    }
+
+    /// Semi fullscreen stays under menus: the title bar's open over it.
+    pub fn order(self) -> Order {
+        if self == Full::Semi {
+            Order::Middle
+        } else {
+            Order::Foreground
+        }
+    }
+
+    /// Semi fullscreen over the chat's bars that show up under it (new messages…).
+    pub fn keep_on_top(self, ctx: &egui::Context, area: egui::Id) {
+        if self == Full::Semi {
+            ctx.move_to_top(egui::LayerId::new(self.order(), area));
+        }
+    }
+
+    pub fn leave_hint(self) -> &'static str {
+        crate::i18n::tr(if self == Full::Screen { "Esc to exit full screen" } else { "Esc to exit" })
+    }
+}
 /// Discord's LIVE red.
 pub const LIVE_RED: Color32 = Color32::from_rgb(0xed, 0x42, 0x45);
 /// How long Discord gets to set a stream up.
@@ -109,7 +160,7 @@ pub struct Watching {
     pub volume: f32,
     /// Muted for you (the stream's "Mute"); `volume` stays for unmuting.
     pub muted: bool,
-    pub fullscreen: bool,
+    pub full: Full,
     /// Who else is watching (STREAM_CREATE / STREAM_UPDATE `viewer_ids`).
     pub viewers: Vec<Id>,
 }
@@ -171,6 +222,10 @@ pub struct GoLiveUi {
     pub stream_grid: bool,
     /// The stage's stream fills the call: the participants' tile strip is hidden.
     pub hide_tiles: bool,
+    /// Something is open over the grown stream or camera: Escape is for that.
+    pub esc_taken: bool,
+    /// Semi Fullscreen maximised the window: leaving it puts it back.
+    grew: bool,
     /// Go Live waits for the desktop's own screen picker.
     pub picking: Option<Picking>,
     /// The call's "Show New Message Previews".
@@ -318,37 +373,19 @@ pub(crate) fn paint_eye_plus(p: &egui::Painter, center: egui::Pos2, size: f32, c
     p.text(center + vec2(size * 0.34, size * 0.3), Align2::CENTER_CENTER, crate::style::icon::ADD, icon_font(size * 0.5), color);
 }
 
-/// The hover buttons on a stream with its picture up, bottom-right like
-/// Discord's: "Options" (the stream's menu) and Mute / Unmute. Mute also shows
-/// while muted, and on a small stream only then. Returns (Mute clicked,
-/// Options clicked at).
-pub(crate) fn stream_buttons(ui: &mut Ui, rect: Rect, streamer: Id, muted: bool, hovered: bool) -> (bool, Option<egui::Pos2>) {
-    let small = rect.height() < 130.0;
-    let mute = Rect::from_min_size(rect.right_bottom() - vec2(12.0 + 32.0, 12.0 + 32.0), vec2(32.0, 32.0));
-    let more = mute.translate(vec2(-40.0, 0.0));
-    let mut buttons: Vec<(Rect, &str, &str, &str)> = Vec::with_capacity(2);
-    if hovered && !small {
-        buttons.push((more, crate::style::icon::MORE, "Options", "stream_options"));
+/// Mute / Unmute on a stream with its picture up, bottom-right: on hover, and
+/// while muted (on a small stream only then). Whether it was clicked.
+pub(crate) fn stream_mute_button(ui: &mut Ui, rect: Rect, streamer: Id, muted: bool, hovered: bool) -> bool {
+    if !muted && (!hovered || rect.height() < 130.0) {
+        return false;
     }
-    if (hovered && !small) || muted {
-        buttons.push((mute, if muted { SPEAKER_OFF } else { crate::style::icon::SPEAK }, if muted { "Unmute" } else { "Mute" }, "stream_mute"));
-    }
-    let (mut toggle, mut options) = (false, None);
-    for (b, glyph, tip, id) in buttons {
-        let tip = crate::i18n::tr(tip);
-        let r = ui.interact(b, egui::Id::new((id, streamer.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        crate::ui::a11y(&r, egui::WidgetType::Button, tip);
-        ui.painter().rect_filled(b, 8.0, Color32::from_black_alpha(if r.hovered() { 220 } else { 170 }));
-        ui.painter().text(b.center(), Align2::CENTER_CENTER, glyph, icon_font(15.0), Color32::WHITE);
-        if r.on_hover_text(tip).clicked() {
-            if id == "stream_mute" {
-                toggle = true;
-            } else {
-                options = Some(b.left_top());
-            }
-        }
-    }
-    (toggle, options)
+    let b = Rect::from_min_size(rect.right_bottom() - vec2(12.0 + 32.0, 12.0 + 32.0), vec2(32.0, 32.0));
+    let tip = crate::i18n::tr(if muted { "Unmute" } else { "Mute" });
+    let r = ui.interact(b, egui::Id::new(("stream_mute", streamer.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    crate::ui::a11y(&r, egui::WidgetType::Button, tip);
+    ui.painter().rect_filled(b, 8.0, Color32::from_black_alpha(if r.hovered() { 220 } else { 170 }));
+    ui.painter().text(b.center(), Align2::CENTER_CENTER, if muted { SPEAKER_OFF } else { crate::style::icon::SPEAK }, icon_font(15.0), Color32::WHITE);
+    r.on_hover_text(tip).clicked()
 }
 
 /// Discord's red "LIVE" pill; returns its width.
@@ -647,7 +684,7 @@ impl LiteCord {
             size: (16, 9),
             volume: self.voice_ui.prefs.stream_volumes.get(&streamer.0).map_or(1.0, |v| v / 100.0),
             muted: self.voice_ui.prefs.stream_mutes.contains(&streamer.0),
-            fullscreen: false,
+            full: Full::Off,
             viewers: Vec::new(),
         });
         if !multiple {
@@ -664,8 +701,8 @@ impl LiteCord {
         if let Some(h) = &w.handle {
             h.stop();
         }
-        if w.fullscreen {
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        if w.full != Full::Off {
+            self.size_window(Full::Off);
         }
         if self.golive_ui.focused == Some(w.streamer) {
             self.golive_ui.focused = None;
@@ -1016,7 +1053,7 @@ impl LiteCord {
             self.golive_ui.hide_tiles = !self.golive_ui.hide_tiles;
         }
         if cell.double_clicked {
-            self.toggle_watch_fullscreen(focused);
+            self.toggle_watch_full(focused, Full::Screen);
         }
         if cell.close {
             self.stop_watch(focused);
@@ -1072,13 +1109,15 @@ impl LiteCord {
             if !stats.engine.is_empty() {
                 extra.push(("Decoder:", stats.engine.to_string()));
             }
-            let lines = 1 + rows.len() + extra.len();
-            let card = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(210.0, 12.0 + 19.0 * lines as f32));
+            let rows: Vec<(&str, String)> = rows.into_iter().chain(extra).map(|(k, v)| (crate::i18n::tr(k), v)).collect();
+            // As wide as its longest line: "Media Foundation (hardware)" ran over "Decoder:".
+            let widest = rows.iter().map(|(k, v)| p.layout_no_wrap(k.to_string(), FontId::proportional(12.5), Color32::WHITE).size().x + p.layout_no_wrap(v.clone(), bold_font(13.0), Color32::WHITE).size().x).fold(0.0, f32::max);
+            let card = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2((widest + 36.0).max(210.0), 12.0 + 19.0 * (rows.len() + 1) as f32));
             p.rect_filled(card, 8.0, Color32::from_black_alpha(185));
             p.text(card.min + vec2(10.0, 8.0), Align2::LEFT_TOP, crate::i18n::tr("Stream Info"), bold_font(13.0), Color32::WHITE);
-            for (i, (k, v)) in rows.iter().map(|(k, v)| (*k, v.clone())).chain(extra.into_iter()).enumerate() {
+            for (i, (k, v)) in rows.into_iter().enumerate() {
                 let y = card.top() + 8.0 + 19.0 * (i + 1) as f32;
-                p.text(pos2(card.left() + 10.0, y), Align2::LEFT_TOP, crate::i18n::tr(k), FontId::proportional(12.5), crate::style::rgba(255, 255, 255, 200));
+                p.text(pos2(card.left() + 10.0, y), Align2::LEFT_TOP, k, FontId::proportional(12.5), crate::style::rgba(255, 255, 255, 200));
                 p.text(pos2(card.right() - 10.0, y), Align2::RIGHT_TOP, v, bold_font(13.0), Color32::WHITE);
             }
             // Keep the numbers fresh while it's shown.
@@ -1112,9 +1151,7 @@ impl LiteCord {
             }
         }
         if tex.is_some() {
-            let (toggle, options) = stream_buttons(ui, rect, streamer, muted, hovered);
-            out.toggle_mute = toggle;
-            out.menu_at = options;
+            out.toggle_mute = stream_mute_button(ui, rect, streamer, muted, hovered);
         }
         // Double-click the picture: full screen, like Discord. Right-click: the stream's menu.
         out.clicked = resp.clicked();
@@ -1125,17 +1162,27 @@ impl LiteCord {
         out
     }
 
-    /// Full screen for `streamer`'s stream (or back); only one stream at a time.
-    pub fn toggle_watch_fullscreen(&mut self, streamer: Id) {
-        let mut on = false;
+    /// `streamer`'s stream into `mode` (or back out of it); only one stream at a time.
+    pub fn toggle_watch_full(&mut self, streamer: Id, mode: Full) {
+        let full = self.watch_full(streamer).toggled(mode);
         for w in self.watching.iter_mut() {
-            w.fullscreen = w.streamer == streamer && !w.fullscreen;
-            on |= w.fullscreen;
+            w.full = if w.streamer == streamer { full } else { Full::Off };
         }
-        if on {
+        if full != Full::Off {
             self.golive_ui.focused = Some(streamer);
         }
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        self.size_window(full);
+    }
+
+    /// The window for a stream or camera shown this big.
+    pub fn size_window(&mut self, full: Full) {
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(full == Full::Screen));
+        if full == Full::Semi && !self.ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            self.golive_ui.grew = true;
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        } else if full == Full::Off && std::mem::take(&mut self.golive_ui.grew) {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+        }
     }
 
     /// `streamer`'s stream volume (0–2), applied at once; remembered for that
@@ -1175,9 +1222,9 @@ impl LiteCord {
         self.voice_ui.changed();
     }
 
-    /// A stream you watch is full screen (its own controls then, not the call view's).
-    pub fn watching_fullscreen(&self) -> bool {
-        self.watching.iter().any(|w| w.fullscreen)
+    /// A stream or camera covers the call (it has its own controls then, not the call view's).
+    pub fn call_covered(&self) -> bool {
+        self.camera.full != Full::Off || self.watching.iter().any(|w| w.full != Full::Off)
     }
 
     /// Hide Participants is on and the stage (not the grid) is showing: a call
@@ -1222,24 +1269,37 @@ impl LiteCord {
         self.watching.iter().find(|w| w.streamer == streamer).map(|w| w.volume * 100.0)
     }
 
-    /// Whether `streamer`'s stream is the one shown full screen.
-    pub fn watch_is_fullscreen(&self, streamer: Id) -> bool {
-        self.watching.iter().any(|w| w.streamer == streamer && w.fullscreen)
+    /// Before a frame is drawn (what closes on Escape may be drawn, and gone, before the
+    /// stream is): whether Escape is for something open over it.
+    pub fn note_escape(&mut self, ctx: &egui::Context) {
+        // (In full screen the picture itself covers the window like a dialog, and keeps others from opening.)
+        let semi = self.camera.full == Full::Semi || self.watching.iter().any(|w| w.full == Full::Semi);
+        self.golive_ui.esc_taken = self.call_covered()
+            && (self.voice_ui.menu.is_some()
+                || self.soundboard_open()
+                || self.inbox.is_some()
+                || self.profile.is_some()
+                || ctx.memory(|m| m.any_popup_open())
+                || semi && crate::ui::shortcuts::other_dialog_up(ctx));
     }
 
-    /// Full screen: the picture over everything, Esc (or double-click) to leave.
+    /// How far `streamer`'s stream is grown.
+    pub fn watch_full(&self, streamer: Id) -> Full {
+        self.watching.iter().find(|w| w.streamer == streamer).map_or(Full::Off, |w| w.full)
+    }
+
+    /// Full screen or semi fullscreen: the picture over everything, Esc (or double-click) to leave.
     pub fn watching_fullscreen_ui(&mut self, ctx: &egui::Context) {
-        let Some(w) = self.watching.iter().find(|w| w.fullscreen) else { return };
+        let Some(w) = self.watching.iter().find(|w| w.full != Full::Off) else { return };
         let streamer = w.streamer;
         self.refresh_frames(ctx);
         let Some(w) = self.watching.iter().find(|w| w.streamer == streamer) else { return };
-        let (tex, size) = (w.frame.clone(), w.size);
-        let screen = ctx.screen_rect();
-        // Esc closes an open menu first.
-        let menu_open = self.voice_menu_open(crate::ui::voice_menu::VoiceMenuKind::Stream(streamer));
-        let mut leave = !menu_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let (tex, size, full) = (w.frame.clone(), w.size, w.full);
+        let screen = full.area(ctx.screen_rect());
+        let mut leave = !self.golive_ui.esc_taken && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut menu_at = None;
-        egui::Area::new(egui::Id::new("watch_fullscreen")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        full.keep_on_top(ctx, egui::Id::new("watch_fullscreen"));
+        egui::Area::new(egui::Id::new("watch_fullscreen")).order(full.order()).fixed_pos(screen.min).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(r, 0.0, Color32::BLACK);
             if let Some(tex) = &tex {
@@ -1247,7 +1307,7 @@ impl LiteCord {
                 egui::Image::new((tex.id(), video.size())).paint_at(ui, video);
             }
             if ui.rect_contains_pointer(r) {
-                ui.painter().text(pos2(r.right() - 20.0, r.top() + 20.0), Align2::RIGHT_TOP, crate::i18n::tr("Esc to exit full screen"), FontId::proportional(13.0), crate::style::rgba(255, 255, 255, 140));
+                ui.painter().text(pos2(r.right() - 20.0, r.top() + 20.0), Align2::RIGHT_TOP, full.leave_hint(), FontId::proportional(13.0), crate::style::rgba(255, 255, 255, 140));
             }
             leave |= resp.double_clicked();
             if resp.secondary_clicked() {
@@ -1261,9 +1321,9 @@ impl LiteCord {
         }
         if leave {
             for w in self.watching.iter_mut() {
-                w.fullscreen = false;
+                w.full = Full::Off;
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            self.size_window(Full::Off);
         }
     }
 

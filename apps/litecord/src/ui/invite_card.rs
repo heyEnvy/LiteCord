@@ -196,11 +196,11 @@ fn join_error(code: Option<u64>, nitro: bool) -> Option<(String, &'static str)> 
 
 impl LiteCord {
     /// Each frame: ask for the invites of the open channel's messages (and
-    /// the thread's beside it) when they changed, start the lookups Discord
+    /// of the chat beside it) when they changed, start the lookups Discord
     /// web's pace allows, and open a server joined from an invite once it
     /// arrives.
     pub fn invites_tick(&mut self, ctx: &egui::Context) {
-        let channels = (self.current_channel, self.thread_panel);
+        let channels = (self.current_channel, self.split.shown);
         let lists = [channels.0, channels.1].into_iter().flatten().filter_map(|c| self.store.messages.get(&c));
         self.invites.watch(channels, lists.flat_map(|cm| cm.list.iter()));
         let (start, wake) = self.invites.resolver.due(Instant::now(), wall_ms());

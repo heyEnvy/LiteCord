@@ -1715,6 +1715,18 @@ fn add_last_resort_fonts(fonts: &mut FontDefinitions, files: &[(std::path::PathB
     added
 }
 
+/// How much smaller a theme's font is drawn so its small letters are no taller
+/// than gg sans' (0.47 em), which every menu, card and row is sized for: at
+/// full size JetBrains Mono's are 17 % taller and ran out of them.
+fn theme_font_scale(face: &ttf_parser::Face) -> f32 {
+    let x_height = f32::from(face.x_height().unwrap_or(0)) / f32::from(face.units_per_em());
+    if x_height > 0.0 {
+        (0.47 / x_height).clamp(0.8, 1.0)
+    } else {
+        1.0
+    }
+}
+
 /// The theme's font in front of LiteCord's, in each weight and style
 /// LiteCord draws (the nearest face the font has, as a browser picks it); the
 /// characters it lacks still come from LiteCord's fonts.
@@ -1729,10 +1741,10 @@ fn add_theme_fonts(fonts: &mut FontDefinitions, theme: &ThemeFont) {
             if !fonts.font_data.contains_key(&key) {
                 let Some(mut data) = font_file(&face.path) else { continue };
                 // (egui can't draw a face it can't read: it would panic.)
-                if ttf_parser::Face::parse(&data.font, face.index).is_err() {
-                    continue;
-                }
+                let Ok(parsed) = ttf_parser::Face::parse(&data.font, face.index) else { continue };
+                let scale = theme_font_scale(&parsed);
                 data.index = face.index;
+                let data = data.tweak(egui::FontTweak { scale, ..Default::default() });
                 fonts.font_data.insert(key.clone(), data);
             }
             fonts.families.entry(egui_family.clone()).or_default().insert(0, key);
@@ -2189,6 +2201,19 @@ mod tests {
             let drawn = width(&themed, family.clone());
             assert!((drawn - face).abs() < 0.01, "{family:?}: {drawn}, Times New Roman's face {face}");
         }
+    }
+
+    /// A theme font with taller letters than gg sans is drawn that much
+    /// smaller (menus are sized for gg sans); one with lower letters as it is.
+    #[cfg(windows)]
+    #[test]
+    fn a_tall_theme_font_is_drawn_smaller() {
+        let scale = |file: &str| {
+            let data = std::fs::read(super::windows_fonts().join(file)).unwrap();
+            super::theme_font_scale(&ttf_parser::Face::parse(&data, 0).unwrap())
+        };
+        assert!((scale("verdana.ttf") - 0.47 / 0.545).abs() < 0.01, "{}", scale("verdana.ttf"));
+        assert_eq!(scale("times.ttf"), 1.0);
     }
 
     /// Chinese, Japanese and Korean characters come from the interface

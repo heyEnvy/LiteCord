@@ -1140,8 +1140,8 @@ impl Http {
     }
 
     /// Send a message whose files go to Discord's storage first.
-    async fn send_with_stored_files(&self, path: &str, mut payload: Value, msg: &OutgoingMessage) -> Result<Message> {
-        payload["attachments"] = Value::Array(self.store_files(msg.channel_id, &msg.uploads).await?);
+    async fn send_with_stored_files(&self, path: &str, body: Value, msg: &OutgoingMessage) -> Result<Message> {
+        let payload = with_attachments(body, self.store_files(msg.channel_id, &msg.uploads).await?, msg);
         Ok(serde_json::from_value(self.request(Method::POST, path, Some(payload)).await?)?)
     }
 
@@ -1682,9 +1682,43 @@ impl Http {
     }
 }
 
+/// `body` naming its stored files, a voice message's with its length and waveform.
+fn with_attachments(mut body: Value, mut stored: Vec<Value>, msg: &OutgoingMessage) -> Value {
+    if let (Some(voice), Some(file)) = (&msg.voice, stored.first_mut()) {
+        file["duration_secs"] = json!(voice.duration_secs);
+        file["waveform"] = json!(voice.waveform);
+    }
+    body["attachments"] = Value::Array(stored);
+    body
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_message_is_sent_as_discord_expects_it() {
+        let mut msg = OutgoingMessage {
+            nonce: "5".into(),
+            flags: Message::VOICE_MESSAGE,
+            voice: Some(crate::model::VoiceClip { duration_secs: 2.52, waveform: "AP8=".into() }),
+            ..Default::default()
+        };
+        let stored = || vec![json!({ "id": "0", "filename": "voice-message.ogg", "uploaded_filename": "a/voice-message.ogg" })];
+        let sent = with_attachments(serde_json::to_value(&msg).unwrap(), stored(), &msg);
+        assert_eq!(
+            sent,
+            json!({
+                "content": "", "nonce": "5", "tts": false, "flags": 8192,
+                "attachments": [{
+                    "id": "0", "filename": "voice-message.ogg", "uploaded_filename": "a/voice-message.ogg",
+                    "duration_secs": 2.52, "waveform": "AP8=",
+                }],
+            })
+        );
+        msg.voice = None;
+        assert_eq!(with_attachments(json!({}), stored(), &msg), json!({ "attachments": stored() }), "other files as before");
+    }
 
     /// Requests carry what a browser adds to a page's own API calls, and the
     /// origin only on writes.

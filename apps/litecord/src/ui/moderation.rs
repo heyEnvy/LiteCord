@@ -983,7 +983,7 @@ impl LiteCord {
             Pick::Profile => self.open_profile_focus(user, guild, pos),
             Pick::Mention => {
                 // Into the chat you're looking at, like the voice menu's.
-                if let Some(ch) = self.current_channel {
+                if let Some(ch) = self.active_chat() {
                     let draft = self.drafts.entry(ch).or_default();
                     if !draft.is_empty() && !draft.ends_with(' ') {
                         draft.push(' ');
@@ -1070,7 +1070,7 @@ impl LiteCord {
             }
             Pick::ViewPermissions => {
                 if let Some(g) = guild {
-                    self.moderation.dialog = Some(Dialog::Permissions { guild: g, user, channel: self.current_channel });
+                    self.moderation.dialog = Some(Dialog::Permissions { guild: g, user, channel: self.active_chat() });
                 }
             }
             Pick::CopyId => self.ctx.copy_text(uid.to_string()),

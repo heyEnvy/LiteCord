@@ -1204,6 +1204,11 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                         })
                         .collect();
                     v["attachments"] = Value::Array(attachments);
+                    if let Some(voice) = &out.voice {
+                        v["flags"] = json!(out.flags);
+                        v["attachments"][0]["duration_secs"] = json!(voice.duration_secs);
+                        v["attachments"][0]["waveform"] = json!(voice.waveform);
+                    }
                     state.remember(&v);
                     dispatch(&em, "MESSAGE_CREATE", v);
                     sleep(Duration::from_millis(1500)).await;

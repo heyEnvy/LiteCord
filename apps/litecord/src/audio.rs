@@ -425,6 +425,13 @@ impl AudioPlayer {
         self.trim_cache(Some(&new));
     }
 
+    /// Stop `url` and let go of its file (a recording that was sent or deleted).
+    pub fn forget(&mut self, url: &str) {
+        self.current.take_if(|p| p.url == url);
+        self.parked.take_if(|(u, _, _)| u == url);
+        self.cache.remove(url);
+    }
+
     /// Over three files or [`CACHE_BYTES`]: keep only the one playing (or
     /// parked) and `new` (about to play, however big).
     fn trim_cache(&mut self, new: Option<&str>) {

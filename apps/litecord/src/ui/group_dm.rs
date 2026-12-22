@@ -113,7 +113,9 @@ impl LiteCord {
                 let font = super::name_font(user, medium(16.0));
                 let color = super::name_style_colors(user).and_then(|c| c.first().copied()).map_or(t.interactive_normal, |c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
                 let y = if sub.is_some() { inner.center().y - 8.0 } else { inner.center().y };
-                let galley = painter.layout_no_wrap(name, font, color);
+                // (A server tag after a long name keeps its place.)
+                let room = painter.clip_rect().right() - av.right() - 12.0 - if user.server_tag().is_some() { 52.0 } else { 0.0 };
+                let galley = painter.layout_no_wrap(super::elide_text_emoji(ui, &name, &font, room).into_owned(), font, color);
                 let name_w = galley.size().x;
                 painter.galley(pos2(av.right() + 12.0, y - galley.size().y / 2.0), galley, color);
                 // After the name, as Discord orders them: the server tag,

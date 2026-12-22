@@ -180,19 +180,24 @@ enum RowSub {
 impl RowSub {
     fn paint(&self, ui: &Ui, painter: &egui::Painter, pos: egui::Pos2, color: Color32) {
         let font = FontId::proportional(14.0);
-        let with_icon = |glyph: &str, text: &str| {
+        // Cut to end `spare` before the row's buttons.
+        let line = |x: f32, text: &str, spare: f32| {
+            let text = super::elide_text_emoji(ui, text, &font, (painter.clip_rect().right() - x - spare).max(0.0));
+            super::paint_text_emoji(ui, painter, pos2(x, pos.y), &text, font.clone(), color)
+        };
+        let with_icon = |glyph: &str, text: &str, spare: f32| {
             painter.text(pos2(pos.x + 7.0, pos.y), Align2::CENTER_CENTER, glyph, icon_font(13.0), color);
-            super::paint_text_emoji(ui, painter, pos2(pos.x + 18.0, pos.y), text, font.clone(), color)
+            line(pos.x + 18.0, text, spare)
         };
         match self {
             RowSub::Game(glyph, name, more) => {
-                let r = with_icon(glyph, name);
+                let r = with_icon(glyph, name, if *more > 0 { 28.0 } else { 0.0 });
                 if *more > 0 {
-                    painter.text(pos2(r.right() + 4.0, pos.y), Align2::LEFT_CENTER, format!("+{more}"), font, color);
+                    painter.text(pos2(r.right() + 4.0, pos.y), Align2::LEFT_CENTER, format!("+{more}"), font.clone(), color);
                 }
             }
             RowSub::Voice => {
-                with_icon(icon::SPEAK, crate::i18n::tr("In voice"));
+                with_icon(icon::SPEAK, crate::i18n::tr("In voice"), 0.0);
             }
             RowSub::Custom(emoji, text) => {
                 let mut x = pos.x;
@@ -203,10 +208,10 @@ impl RowSub {
                     }
                     x += 20.0;
                 }
-                super::paint_text_emoji(ui, painter, pos2(x, pos.y), text, font, color);
+                line(x, text, 0.0);
             }
             RowSub::Text(text) => {
-                painter.text(pos, Align2::LEFT_CENTER, text, font, color);
+                line(pos.x, text, 0.0);
             }
         }
     }
@@ -287,10 +292,24 @@ impl LiteCord {
                     let (dot, _) = ui.allocate_exact_size(vec2(12.0, 32.0), Sense::hover());
                     ui.painter().circle_filled(dot.center(), 2.0, t.interactive_muted);
                     ui.spacing_mut().item_spacing.x = 16.0;
-                    for (tab, label, badge) in [(FriendsTab::Online, "Online", 0), (FriendsTab::All, "All", 0), (FriendsTab::Pending, "Pending", pending)] {
-                        if tab == FriendsTab::Pending && !any_requests {
-                            continue;
-                        }
+                    let mut tabs = vec![(FriendsTab::Online, "Online", 0), (FriendsTab::All, "All", 0)];
+                    if any_requests {
+                        tabs.push((FriendsTab::Pending, "Pending", pending));
+                    }
+                    let pill_w = |label: &str, badge: usize| ui.painter().layout_no_wrap(crate::i18n::tr(label).to_string(), crate::style::medium(16.0), Color32::PLACEHOLDER).size().x + if badge > 0 { 72.0 } else { 40.0 };
+                    if tabs.iter().map(|(_, label, badge)| pill_w(label, *badge)).sum::<f32>() + pill_w("Add Friend", 0) > ui.available_width() {
+                        let r = Rect::from_center_size(pos2(ui.max_rect().right() - 12.0, ui.max_rect().center().y), vec2(32.0, 32.0));
+                        super::overflow_menu(ui, &t, r, egui::Id::new("friends_menu"), false, |ui| {
+                            for (tab, label, _) in tabs.into_iter().chain([(FriendsTab::AddFriend, "Add Friend", 0)]) {
+                                if super::ctx_row(ui, &t, None, label, None, false, true).clicked() {
+                                    action = Some(FriendAction::Tab(tab));
+                                }
+                            }
+                            action.is_some()
+                        });
+                        return;
+                    }
+                    for (tab, label, badge) in tabs {
                         let kind = if self.friends_tab == tab { Pill::Selected } else { Pill::Normal };
                         if pill(ui, &t, label, kind, badge).clicked() {
                             action = Some(FriendAction::Tab(tab));
@@ -497,7 +516,9 @@ impl LiteCord {
         let painter = ui.painter_at(Rect::from_min_max(rect.min, pos2(text_right, rect.bottom())));
         let x = av.right() + 12.0;
         let name_y = rect.center().y - 9.0;
-        let name_r = super::paint_text_emoji(ui, &painter, pos2(x, name_y), &row.name, bold_font(16.0), t.header_primary);
+        let tag_w = if row.user.server_tag().is_some() { 52.0 } else { 0.0 };
+        let name = super::elide_text_emoji(ui, &row.name, &bold_font(16.0), (text_right - x - tag_w).max(24.0));
+        let name_r = super::paint_text_emoji(ui, &painter, pos2(x, name_y), &name, bold_font(16.0), t.header_primary);
         let mut right = name_r.right();
         if let Some(r) = super::paint_bot_badge(&painter, right + 4.0, name_y, &row.user, t) {
             right = r;
@@ -1251,9 +1272,11 @@ fn blocked_notice_ui(ui: &mut Ui, t: &Theme) -> Option<FriendAction> {
         ui.painter().circle_filled(c, 9.0, t.interactive_normal);
         ui.painter().text(c, Align2::CENTER_CENTER, "i", bold_font(13.0), t.bg_secondary);
         let font = bold_font(14.0);
-        let r = ui.painter().text(pos2(rect.left() + 48.0, rect.center().y), Align2::LEFT_CENTER, crate::i18n::tr("Looking for accounts you’ve blocked or ignored? "), font.clone(), t.header_primary);
-        let g = ui.painter().layout_no_wrap(crate::i18n::tr("Go to settings").into(), font, t.text_link);
-        let link = Rect::from_min_size(pos2(r.right(), rect.center().y - g.size().y / 2.0), g.size());
+        let g = ui.painter().layout_no_wrap(crate::i18n::tr("Go to settings").into(), font.clone(), t.text_link);
+        // Cut short of the link and the ×.
+        let ask = super::elide_text_emoji(ui, crate::i18n::tr("Looking for accounts you’ve blocked or ignored? ").trim_end(), &font, rect.width() - 48.0 - g.size().x - 52.0);
+        let r = ui.painter().text(pos2(rect.left() + 48.0, rect.center().y), Align2::LEFT_CENTER, ask, font, t.header_primary);
+        let link = Rect::from_min_size(pos2(r.right() + 6.0, rect.center().y - g.size().y / 2.0), g.size());
         let lr = ui.interact(link, egui::Id::new("blocked_notice_link"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         if lr.hovered() {
             ui.painter().hline(link.x_range(), link.bottom(), Stroke::new(1.0_f32, t.text_link));

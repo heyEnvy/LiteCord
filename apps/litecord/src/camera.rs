@@ -5,6 +5,7 @@
 
 use crate::app::LiteCord;
 use crate::backend::Command;
+use crate::golive::Full;
 use eframe::egui::{self, vec2, Align2, Color32, Frame, Order, RichText, Sense};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -52,7 +53,7 @@ pub struct CameraState {
     /// The camera on the call's stage (clicking a camera tile, as in Discord).
     pub focused: Option<discord::model::Id>,
     /// That camera fills the screen.
-    pub fullscreen: bool,
+    pub full: Full,
 }
 
 impl CameraState {
@@ -383,7 +384,7 @@ impl LiteCord {
         p.rect_filled(label, 6.0, Color32::from_black_alpha(170));
         p.galley(egui::pos2(label.left() + 8.0, label.center().y - g.size().y / 2.0), g, Color32::WHITE);
         if resp.double_clicked() {
-            self.toggle_camera_fullscreen();
+            self.toggle_camera_full(Full::Screen);
         }
         if let (true, Some(channel)) = (resp.secondary_clicked(), self.current_channel) {
             let at = resp.interact_pointer_pos().unwrap_or(stage.center());
@@ -392,35 +393,39 @@ impl LiteCord {
         egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - strip), area.max)
     }
 
-    /// Full screen for the focused camera (or back).
-    pub fn toggle_camera_fullscreen(&mut self) {
-        self.camera.fullscreen = !self.camera.fullscreen && self.camera.focused.is_some();
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.camera.fullscreen));
+    /// The focused camera into `mode` (or back out of it).
+    pub fn toggle_camera_full(&mut self, mode: Full) {
+        self.camera.full = if self.camera.focused.is_some() { self.camera.full.toggled(mode) } else { Full::Off };
+        self.size_window(self.camera.full);
     }
 
-    /// Full screen: the focused camera over everything, Esc (or double-click) to leave.
+    /// Full screen or semi fullscreen: the focused camera over everything, Esc (or double-click) to leave.
     pub fn camera_fullscreen_ui(&mut self, ctx: &egui::Context) {
-        if !self.camera.fullscreen {
+        let full = self.camera.full;
+        if full == Full::Off {
             return;
         }
         let tex = self.camera.focused.and_then(|u| self.camera_picture(ctx, u));
-        let mut leave = tex.is_none() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut leave = tex.is_none() || !self.golive_ui.esc_taken && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if let Some(tex) = tex {
-            let screen = ctx.screen_rect();
-            egui::Area::new(egui::Id::new("camera_fullscreen")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+            let screen = full.area(ctx.screen_rect());
+            full.keep_on_top(ctx, egui::Id::new("camera_fullscreen"));
+            egui::Area::new(egui::Id::new("camera_fullscreen")).order(full.order()).fixed_pos(screen.min).show(ctx, |ui| {
                 let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
                 ui.painter().rect_filled(r, 0.0, Color32::BLACK);
                 let video = crate::golive::fit(r, tex.size_vec2().x, tex.size_vec2().y);
                 image(&tex, video.size(), self.camera.focused == self.store.me_id()).paint_at(ui, video);
                 if ui.rect_contains_pointer(r) {
-                    ui.painter().text(egui::pos2(r.right() - 20.0, r.top() + 20.0), Align2::RIGHT_TOP, "Esc to exit full screen", egui::FontId::proportional(13.0), crate::style::rgba(255, 255, 255, 140));
+                    ui.painter().text(egui::pos2(r.right() - 20.0, r.top() + 20.0), Align2::RIGHT_TOP, full.leave_hint(), egui::FontId::proportional(13.0), crate::style::rgba(255, 255, 255, 140));
                 }
                 leave |= resp.double_clicked();
+                // The call's buttons along the bottom while the pointer moves.
+                self.fullscreen_controls(ui, r);
             });
         }
         if leave {
-            self.camera.fullscreen = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            self.camera.full = Full::Off;
+            self.size_window(Full::Off);
         }
     }
 }

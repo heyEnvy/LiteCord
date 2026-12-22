@@ -280,7 +280,7 @@ impl LiteCord {
         };
         let flags = self.store.voice_flags_in(channel, user);
         let (muted, deafened, streaming) = if me {
-            (self.self_mute || self.self_deaf, self.self_deaf, self.go_live.as_ref().is_some_and(|g| g.channel == channel))
+            (self.call_muted(), self.self_deaf, self.go_live.as_ref().is_some_and(|g| g.channel == channel))
         } else {
             (flags.muted, flags.deafened, flags.streaming)
         };
@@ -303,7 +303,7 @@ impl LiteCord {
         let prefs = &self.voice_ui.prefs;
         (channel, ctx.pixels_per_point().to_bits(), crate::i18n::locale()).hash(&mut h);
         (prefs.overlay_names, prefs.overlay_large_avatars, prefs.overlay_only_speaking).hash(&mut h);
-        (self.overlay.unlocked, self.overlay.hover, self.overlay.avatar_gen, self.self_mute, self.self_deaf).hash(&mut h);
+        (self.overlay.unlocked, self.overlay.hover, self.overlay.avatar_gen, self.call_muted(), self.self_deaf).hash(&mut h);
         if let Some(c) = self.store.channels.get(&channel) {
             c.name.hash(&mut h);
             for r in &c.recipients {
@@ -325,7 +325,7 @@ impl LiteCord {
             rows: Vec::new(),
             extra: 0,
             unlocked: self.overlay.unlocked,
-            muted: self.self_mute || self.self_deaf,
+            muted: self.call_muted(),
             deafened: self.self_deaf,
             hover: self.overlay.hover,
             names: prefs.overlay_names,

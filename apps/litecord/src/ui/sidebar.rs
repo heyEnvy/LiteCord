@@ -15,6 +15,8 @@ use eframe::egui::{
 /// [`MUTE_TIMES`] (from `DM_MUTE_FOR` on).
 const DM_UNMUTE: u8 = 13;
 const DM_MUTE_FOR: u8 = 20;
+/// The DM menu's Open in Split View.
+const DM_SPLIT: u8 = 14;
 
 /// Discord's permission to set a voice channel's status.
 const SET_VOICE_CHANNEL_STATUS: u64 = 1 << 48;
@@ -2382,7 +2384,7 @@ impl LiteCord {
             self.friends_open = true;
             self.requests_open = false;
             self.store_page = None;
-            self.current_channel = None;
+            self.leave_chat();
             // Home (and the next start) comes back to Friends, as in Discord.
             self.last_channel.remove(&None);
         }
@@ -2652,7 +2654,7 @@ impl LiteCord {
             self.friends_open = true;
             self.requests_open = false;
             self.store_page = None;
-            self.current_channel = None;
+            self.leave_chat();
         }
         // A closed DM isn't where Home goes back to.
         if self.last_channel.get(&None) == Some(&id) {
@@ -2717,6 +2719,9 @@ impl LiteCord {
         }
         rows.push(Row::Sep);
         rows.push(row(Some(icon::PIN), if is_pinned { "Unpin" } else { "Pin" }, false, true, 1));
+        if let Some((label, enabled)) = self.split_row(id) {
+            rows.push(row(None, label, false, enabled, DM_SPLIT));
+        }
         rows.push(Row::Sep);
         if person.is_some() {
             rows.push(row(None, "Profile", false, true, 2));
@@ -2824,6 +2829,7 @@ impl LiteCord {
                 ctx.copy_text(id.to_string());
                 self.toast(crate::i18n::tr("Channel ID copied."), false);
             }
+            Some(DM_SPLIT) => self.toggle_split(id),
             Some(DM_UNMUTE) => self.mute_channel(id, None),
             Some(n) if (DM_MUTE_FOR..DM_MUTE_FOR + MUTE_TIMES.len() as u8).contains(&n) => {
                 self.mute_channel(id, Some(MUTE_TIMES[(n - DM_MUTE_FOR) as usize].0));
@@ -2939,7 +2945,7 @@ impl LiteCord {
         };
         let (server_mute, server_deaf) = self.server_muted_me();
         for (which, glyph, on, tip, kind, more) in [
-            (0, icon::MIC, self.self_mute || self.self_deaf || server_mute, if server_mute { "Server Muted" } else if self.self_mute || self.self_deaf { "Unmute" } else { "Mute" }, VoiceMenuKind::Input, "Input Options"),
+            (0, icon::MIC, self.call_muted() || server_mute, if server_mute { "Server Muted" } else if self.call_muted() { "Unmute" } else { "Mute" }, VoiceMenuKind::Input, "Input Options"),
             (1, icon::HEADPHONES, self.self_deaf || server_deaf, if server_deaf { "Server Deafened" } else if self.self_deaf { "Undeafen" } else { "Deafen" }, VoiceMenuKind::Output, "Output Options"),
         ] {
             let r = Rect::from_min_size(pos2(buttons_left + which as f32 * 57.0, cy - 16.0), vec2(49.0, 32.0));

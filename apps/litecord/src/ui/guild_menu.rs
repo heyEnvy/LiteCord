@@ -573,9 +573,8 @@ impl LiteCord {
             .filter(|c| c.guild_id.is_some_and(|g| guilds.contains(&g)) && (self.store.is_unread(c.id) || self.store.mentions(c.id) > 0))
             .map(|c| c.id)
             .collect();
-        if self.new_since.is_some_and(|n| self.store.channels.get(&n.channel).is_some_and(|c| c.guild_id.is_some_and(|g| guilds.contains(&g)))) {
-            self.new_since = None;
-        }
+        let store = &self.store;
+        self.new_since.retain(|ch, _| !store.channels.get(ch).is_some_and(|c| c.guild_id.is_some_and(|g| guilds.contains(&g))));
         self.mark_channels_read(ids);
     }
 
@@ -584,9 +583,7 @@ impl LiteCord {
         let mut states = Vec::new();
         for ch in ids {
             self.unread_marker.remove(&ch);
-            if self.new_since.is_some_and(|n| n.channel == ch) {
-                self.new_since = None;
-            }
+            self.new_since.remove(&ch);
             if let Some(msg) = self.store.mark_read(ch) {
                 states.push(json!({ "channel_id": ch.to_string(), "message_id": msg.to_string(), "read_state_type": 0 }));
             }

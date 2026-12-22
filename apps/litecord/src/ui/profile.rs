@@ -2398,7 +2398,7 @@ impl LiteCord {
             ctx.memory_mut(|m| m.request_focus(egui::Id::new(("profile_dm", user.id.0))));
         }
         if let Some(name) = out.command.take() {
-            if let Some(ch) = self.current_channel {
+            if let Some(ch) = self.active_chat() {
                 *self.drafts.entry(ch).or_default() = format!("/{name} ");
                 self.compose.focus_composer = true;
             }
@@ -2410,7 +2410,7 @@ impl LiteCord {
             match guild {
                 Some(g) => self.api_get_once(&format!("apps:g:{g}"), format!("/guilds/{g}/application-command-index")),
                 None => {
-                    if let Some(ch) = self.current_channel.filter(|_| self.current_guild.is_none()) {
+                    if let Some(ch) = self.active_chat().filter(|c| self.store.channels.get(c).is_some_and(|c| c.guild_id.is_none())) {
                         self.api_get_once(&format!("apps:c:{ch}"), format!("/channels/{ch}/application-command-index"));
                     }
                 }
@@ -2803,7 +2803,7 @@ impl LiteCord {
     /// The names of `app`'s slash commands where you are, as far as the
     /// command list of this server (or DM) has arrived.
     fn app_command_names(&self, app: Id, guild: Option<Id>) -> Vec<String> {
-        let here = match (guild, self.current_channel) {
+        let here = match (guild, self.active_chat()) {
             (Some(g), _) => format!("apps:g:{g}"),
             (None, Some(ch)) => format!("apps:c:{ch}"),
             (None, None) => String::new(),

@@ -6,6 +6,7 @@
 
 use super::{paint_avatar, paint_cover, paint_text_emoji, HEADER};
 use crate::app::LiteCord;
+use crate::golive::Full;
 use crate::style::{bold_font, icon, icon_font, overlay, rgb, rgba, Theme};
 use crate::voice_call::{HANG_UP, VOICE_GREEN};
 use discord::model::{permissions, Id, User};
@@ -19,6 +20,8 @@ const ADD_PERSON: &str = "\u{E8FA}";
 const MAX_TILE_W: f32 = 880.0;
 /// Below this the grid scrolls instead of shrinking further.
 const MIN_TILE_W: f32 = 200.0;
+/// The same in a row lower than such a tile: still an avatar wide.
+const MIN_LOW_TILE_W: f32 = 72.0;
 const TILE_GAP: f32 = 12.0;
 /// Tile colours for people without a profile colour: deep, calm tones that
 /// keep white text readable (picked by user ID, so they stay put).
@@ -63,7 +66,6 @@ struct Tile {
 enum TileAct {
     Beside,
     Mute,
-    Options(egui::Pos2),
 }
 
 /// A person's tile, followed by their stream's own while they're live, as in Discord.
@@ -134,6 +136,26 @@ fn tile_grid(n: usize, area: Vec2, gap: f32) -> (usize, Vec2) {
     }
     let scale = (MAX_TILE_W / best.1.x.max(1.0)).min(1.0);
     (best.0, best.1 * scale)
+}
+
+/// The narrowest a tile gets before the grid scrolls: in an area lower than a
+/// usual tile (the row under a stream in a small window) they shrink further,
+/// so that everyone fits.
+fn min_tile_w(area_h: f32) -> f32 {
+    if area_h < MIN_TILE_W * 9.0 / 16.0 {
+        MIN_LOW_TILE_W.min(area_h * 16.0 / 9.0)
+    } else {
+        MIN_TILE_W
+    }
+}
+
+/// Where tile `i` of `n` starts, from the middle of the area: every row is
+/// centred, also one with fewer tiles than `cols`.
+fn tile_x(i: usize, n: usize, cols: usize, w: f32) -> f32 {
+    let (row, col) = (i / cols, i % cols);
+    let in_row = (n - row * cols).min(cols);
+    let row_w = in_row as f32 * w + (in_row - 1) as f32 * TILE_GAP;
+    col as f32 * (w + TILE_GAP) - row_w / 2.0
 }
 
 /// A rounded rectangle with a vertical gradient: a fan mesh over the rounded
@@ -255,7 +277,7 @@ impl LiteCord {
                 invite |= self.call_tiles(ui, &t, tiles_area, channel, gid, can_invite && watching.is_none());
             }
             // Full screen draws these itself (one set of the same buttons at a time).
-            if !self.watching_fullscreen() {
+            if !self.call_covered() {
                 self.call_controls(ui, &t, Rect::from_min_max(pos2(full.left(), full.bottom() - bar_h), pos2(main_right, full.bottom())), can_invite);
             }
             if chat_w == 0.0 {
@@ -377,7 +399,7 @@ impl LiteCord {
                 // Animated banners stay still here: a call can run for hours.
                 let banner = profile.and_then(|p| p.banner_url()).map(|u| u.replace(".gif", ".png"));
                 let flags = self.store.voice_flags_in(channel, id);
-                let (muted, deafened) = if Some(id) == me { (self.self_mute || self.self_deaf, self.self_deaf) } else { (flags.muted, flags.deafened) };
+                let (muted, deafened) = if Some(id) == me { (self.call_muted(), self.self_deaf) } else { (flags.muted, flags.deafened) };
                 let me_tile = Some(id) == me;
                 let live = !ringing && if me_tile { self.go_live.as_ref().is_some_and(|g| g.channel == channel) } else { flags.streaming || self.watching.iter().any(|w| w.channel == channel && w.streamer == id) };
                 let speaking = !ringing && self.is_speaking(id);
@@ -452,19 +474,17 @@ impl LiteCord {
         let n = tiles.len().max(1);
         let (cols, size) = tile_grid(n, grid.size(), TILE_GAP);
         let mut clicked: Option<(usize, egui::Pos2)> = None;
-        let mut menu: Option<(Id, egui::Pos2)> = None;
+        let mut menu: Option<(usize, egui::Pos2)> = None;
         let mut tile_act: Option<(Id, TileAct)> = None;
         let mut grid_bottom = area.bottom() - below;
-        if size.x >= MIN_TILE_W {
+        let min_w = min_tile_w(grid.height());
+        if size.x >= min_w - 0.5 {
             let rows = n.div_ceil(cols);
             let total_h = rows as f32 * size.y + (rows - 1) as f32 * TILE_GAP;
             let top = area.center().y - (total_h + below) / 2.0;
             grid_bottom = top + total_h;
             for (i, tile) in tiles.iter().enumerate() {
-                let (row, col) = (i / cols, i % cols);
-                let in_row = if row == rows - 1 { n - row * cols } else { cols };
-                let row_w = in_row as f32 * size.x + (in_row - 1) as f32 * TILE_GAP;
-                let min = pos2(grid.center().x - row_w / 2.0 + col as f32 * (size.x + TILE_GAP), top + row as f32 * (size.y + TILE_GAP));
+                let min = pos2(grid.center().x + tile_x(i, n, cols, size.x), top + (i / cols) as f32 * (size.y + TILE_GAP));
                 let rect = Rect::from_min_size(min, size);
                 let resp = paint_tile(ui, t, rect, tile, tile.screen && watched.iter().any(|(s, _)| *s == tile.id));
                 if let Some(act) = tile_buttons(ui, rect, tile) {
@@ -474,21 +494,19 @@ impl LiteCord {
                     clicked = Some((i, resp.interact_pointer_pos().unwrap_or(min)));
                 }
                 if resp.secondary_clicked() {
-                    menu = Some((tile.id, resp.interact_pointer_pos().unwrap_or(min)));
+                    menu = Some((i, resp.interact_pointer_pos().unwrap_or(min)));
                 }
             }
         } else {
             // Many people: fixed-size tiles that scroll.
-            let size = vec2(MIN_TILE_W, MIN_TILE_W * 9.0 / 16.0);
+            let size = vec2(min_w, min_w * 9.0 / 16.0);
             let cols = (((area.width() + TILE_GAP) / (size.x + TILE_GAP)).floor() as usize).max(1);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             egui::ScrollArea::vertical().id_salt("call_tiles").auto_shrink([false, false]).show(&mut child, |ui| {
                 let rows = n.div_ceil(cols);
-                let row_w = cols as f32 * size.x + (cols - 1) as f32 * TILE_GAP;
                 let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows as f32 * (size.y + TILE_GAP)), Sense::hover());
-                let left = space.center().x - row_w / 2.0;
                 for (i, tile) in tiles.iter().enumerate() {
-                    let min = pos2(left + (i % cols) as f32 * (size.x + TILE_GAP), space.top() + (i / cols) as f32 * (size.y + TILE_GAP));
+                    let min = pos2(space.center().x + tile_x(i, n, cols, size.x), space.top() + (i / cols) as f32 * (size.y + TILE_GAP));
                     let rect = Rect::from_min_size(min, size);
                     let resp = paint_tile(ui, t, rect, tile, tile.screen && watched.iter().any(|(s, _)| *s == tile.id));
                     if let Some(act) = tile_buttons(ui, rect, tile) {
@@ -498,18 +516,19 @@ impl LiteCord {
                         clicked = Some((i, resp.interact_pointer_pos().unwrap_or(min)));
                     }
                     if resp.secondary_clicked() {
-                        menu = Some((tile.id, resp.interact_pointer_pos().unwrap_or(min)));
+                        menu = Some((i, resp.interact_pointer_pos().unwrap_or(min)));
                     }
                 }
             });
         }
-        if let Some((uid, at)) = menu {
-            self.toggle_voice_menu(super::voice_menu::VoiceMenuKind::User(uid, channel), Rect::from_min_size(at, vec2(1.0, 1.0)));
+        if let Some((i, at)) = menu {
+            // A stream you watch in its tile: the stream's own menu.
+            let kind = if tiles[i].stream_muted.is_some() { super::voice_menu::VoiceMenuKind::Stream(tiles[i].id) } else { super::voice_menu::VoiceMenuKind::User(tiles[i].id, channel) };
+            self.toggle_voice_menu(kind, Rect::from_min_size(at, vec2(1.0, 1.0)));
         }
         match tile_act {
             Some((uid, TileAct::Beside)) => self.watch_stream_beside(uid),
             Some((uid, TileAct::Mute)) => self.toggle_watch_mute(uid),
-            Some((uid, TileAct::Options(at))) => self.toggle_voice_menu(super::voice_menu::VoiceMenuKind::Stream(uid), Rect::from_min_size(at, vec2(1.0, 1.0))),
             None => {}
         }
         if let Some((i, at)) = clicked {
@@ -730,6 +749,11 @@ impl LiteCord {
     pub(crate) fn fullscreen_controls(&mut self, ui: &mut Ui, screen: Rect) {
         const SHOWN_FOR: f64 = 2.5;
         let ctx = ui.ctx().clone();
+        // The call's own bar was drawn this frame, and these are the same buttons:
+        // the click on it that led here would count again and lead straight back.
+        if self.voice_ui.menu_drawn == ctx.cumulative_pass_nr() {
+            return;
+        }
         let now = ctx.input(|i| i.time);
         let moved_id = egui::Id::new("fullscreen_controls_moved");
         if ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_pressed()) {
@@ -738,7 +762,7 @@ impl LiteCord {
         let since = now - ctx.data(|d| d.get_temp::<f64>(moved_id)).unwrap_or(f64::NEG_INFINITY);
         let bar = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 88.0), screen.max);
         let volume_open = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("call_stream_volume_open")).unwrap_or(false));
-        let busy = self.voice_ui.menu.is_some() || self.soundboard_open() || volume_open || ui.rect_contains_pointer(bar);
+        let busy = self.voice_ui.menu.is_some() || self.soundboard_open() || volume_open || ctx.memory(|m| m.any_popup_open()) || ui.rect_contains_pointer(bar);
         if !busy {
             if since > SHOWN_FOR {
                 return;
@@ -755,14 +779,28 @@ impl LiteCord {
         use super::voice_menu::{chevron, left_half, right_half, VoiceMenuKind, MUTED_RED};
         self.voice_ui.menu_drawn = ui.ctx().cumulative_pass_nr();
         let server_mute = self.server_muted_me().0;
-        let muted = self.self_mute || self.self_deaf || server_mute;
+        let muted = self.call_muted() || server_mute;
         let cy = bar.center().y;
         let (btn, gap, pad) = (40.0, 8.0, 4.0);
         let group1_w = btn + 1.0 + 20.0 + gap + btn + pad * 2.0;
-        let group2_w = btn * 4.0 + gap * 3.0 + pad * 2.0;
         let hang_w = 66.0;
-        let total = group1_w + 12.0 + group2_w + 12.0 + hang_w;
-        let mut x = bar.center().x - total / 2.0;
+        // The focused stream gets the bar's volume and full screen.
+        let focused = self.focused_watch().map(|w| (w.streamer, w.volume, w.full, w.muted));
+        let on_stage = self.camera.focused.is_some();
+        let tray = match focused {
+            _ if on_stage => tray_tools(self.camera.full, None, true, false),
+            Some((_, volume, full, muted)) => tray_tools(full, Some(muted || volume <= 0.001), !self.golive_ui.stream_grid && full == Full::Off, self.golive_ui.hide_tiles),
+            None => Vec::new(),
+        };
+        let group2 = |n: f32| btn * n + gap * (n - 1.0) + pad * 2.0;
+        let width = |lean: bool| group1_w + 12.0 + group2(if lean { 1.0 } else { 4.0 }) + 12.0 + hang_w;
+        let fit = bar_fit(bar.width(), width(false), tray.len(), can_invite);
+        let lean = fit == BarFit::Lean;
+        let group2_w = group2(if lean { 1.0 } else { 4.0 });
+        let total = width(lean);
+        // (In the middle, unless the hamburger needs the room.)
+        let mut x = (bar.center().x - total / 2.0).min(bar.right() - if fit == BarFit::All { 8.0 } else { MENU_ROOM } - total).max(bar.left() + 4.0);
+        let burger = Rect::from_center_size(pos2(bar.right() - 30.0, cy), vec2(40.0, 40.0));
         let group_bg = Color32::from_black_alpha(150);
         let group = |ui: &mut Ui, r: Rect| {
             ui.painter().rect_filled(r, 12.0, group_bg);
@@ -810,6 +848,7 @@ impl LiteCord {
         let g2 = Rect::from_min_size(pos2(x, cy - 25.0), vec2(group2_w, 50.0));
         group(ui, g2);
         let slot = |i: usize| Rect::from_min_size(pos2(g2.left() + pad + i as f32 * (btn + gap), cy - 20.0), vec2(btn, btn));
+        let (mut toggle_camera, mut toggle_share, mut toggle_board) = (false, false, false);
         // Camera.
         let cam_on = self.camera.on.is_some();
         let connected = self.voice.as_ref().is_some_and(|v| v.connected);
@@ -820,9 +859,9 @@ impl LiteCord {
         } else {
             (Color32::TRANSPARENT, overlay(0.16), if connected { "Turn On Camera" } else { "Turn On Camera (once you're connected)" })
         };
-        let cr = square_button(ui, slot(0), egui::Id::new("call_camera"), fill, hover, crate::camera::CAMERA, if connected { Color32::WHITE } else { t.text_muted }, tip);
-        if cr.clicked() && connected {
-            self.toggle_camera();
+        let cam_tip = tip;
+        if !lean {
+            toggle_camera = square_button(ui, slot(0), egui::Id::new("call_camera"), fill, hover, crate::camera::CAMERA, if connected { Color32::WHITE } else { t.text_muted }, tip).clicked() && connected;
         }
         let live = self.go_live.is_some();
         let can_share = live || self.can_go_live();
@@ -838,22 +877,17 @@ impl LiteCord {
             };
             (Color32::TRANSPARENT, overlay(0.16), tip)
         };
-        let sr = square_button(ui, slot(1), egui::Id::new("call_share"), fill, hover, crate::golive::SCREEN, if can_share { Color32::WHITE } else { t.text_muted }, tip);
-        if sr.clicked() {
-            if live {
-                self.stop_go_live();
-            } else {
-                self.open_share_picker();
-            }
+        let share_tip = tip;
+        if !lean {
+            toggle_share = square_button(ui, slot(1), egui::Id::new("call_share"), fill, hover, crate::golive::SCREEN, if can_share { Color32::WHITE } else { t.text_muted }, tip).clicked();
         }
         let sb_open = self.soundboard_open();
-        let sb = slot(2);
-        let br = square_button(ui, sb, egui::Id::new("call_soundboard"), if sb_open { overlay(0.2) } else { Color32::TRANSPARENT }, overlay(0.16), crate::ui::soundboard::SOUNDBOARD, Color32::WHITE, "Open Soundboard");
-        self.soundboard_anchor(sb);
-        if br.clicked() {
-            self.toggle_soundboard(sb);
+        let sb = if lean { burger } else { slot(2) };
+        if !lean {
+            toggle_board = square_button(ui, sb, egui::Id::new("call_soundboard"), if sb_open { overlay(0.2) } else { Color32::TRANSPARENT }, overlay(0.16), crate::ui::soundboard::SOUNDBOARD, Color32::WHITE, "Open Soundboard").clicked();
         }
-        let more = slot(3);
+        self.soundboard_anchor(sb);
+        let more = slot(if lean { 0 } else { 3 });
         let more_open = self.voice_menu_open(VoiceMenuKind::CallMore);
         let mo = square_button(ui, more, egui::Id::new("call_more"), if more_open { overlay(0.2) } else { Color32::TRANSPARENT }, overlay(0.16), icon::MORE, Color32::WHITE, "More Options");
         self.voice_menu_anchor(VoiceMenuKind::CallMore, more);
@@ -865,8 +899,6 @@ impl LiteCord {
         // Hang up (or, while watching a stream, stop watching).
         let end = Rect::from_min_size(pos2(x, cy - 25.0), vec2(hang_w, 50.0));
         let red = Color32::from_rgb(210, 45, 57);
-        // The focused stream gets the bar's volume and full screen.
-        let focused = self.focused_watch().map(|w| (w.streamer, w.volume, w.fullscreen, w.muted));
         if focused.is_some() {
             if round_button(ui, end, egui::Id::new("call_stop_watching"), red, red.lerp_to_gamma(Color32::BLACK, 0.15), crate::style::icon::CLOSE, 18.0, Color32::WHITE, "Stop Watching").clicked() {
                 self.stop_watching();
@@ -876,58 +908,94 @@ impl LiteCord {
         }
 
         // Left tray: Invite.
-        if can_invite {
+        let mut invite = false;
+        if can_invite && !lean {
             let inv = Rect::from_center_size(pos2(bar.left() + 28.0, cy), vec2(32.0, 32.0));
             let r = ui.interact(inv, egui::Id::new("call_tray_invite"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             if r.hovered() {
                 ui.painter().rect_filled(inv, 8.0, overlay(0.16));
             }
             ui.painter().text(inv.center(), Align2::CENTER_CENTER, ADD_PERSON, icon_font(19.0), if r.hovered() { Color32::WHITE } else { t.interactive_normal });
-            if r.on_hover_text(crate::i18n::tr("Invite")).clicked() {
-                if let Some(c) = self.voice.as_ref().map(|v| v.channel) {
-                    self.open_invite(c);
+            invite = r.on_hover_text(crate::i18n::tr("Invite")).clicked();
+        }
+        // The right end's buttons, from the edge inwards; those that don't fit go
+        // into a hamburger menu there.
+        let mut act = None;
+        let mut volume_at = None;
+        let menu = egui::Id::new("call_bar_menu");
+        if fit == BarFit::All {
+            for (i, tool) in tray.iter().enumerate() {
+                let r = Rect::from_center_size(pos2(bar.right() - 34.0 - 46.0 * i as f32, cy), vec2(40.0, 40.0));
+                if tool.act == TrayAct::Volume {
+                    volume_at = Some((r, tool.glyph));
+                    continue;
                 }
+                let fill = if tool.on { overlay(0.16) } else { Color32::TRANSPARENT };
+                if round_button(ui, r, egui::Id::new(("call_tray", tool.id)), fill, overlay(0.16), tool.glyph, 17.0, t.header_primary, tool.tip).clicked() {
+                    act = Some(tool.act);
+                }
+                tool.paint_svg(ui, r.center(), t.header_primary);
+            }
+        } else {
+            let mut slid = None;
+            super::overflow_menu(ui, t, burger, menu, true, |ui| {
+                if lean {
+                    toggle_camera = super::ctx_row(ui, t, Some(crate::camera::CAMERA), cam_tip, None, false, connected).clicked();
+                    toggle_share = super::ctx_row(ui, t, Some(crate::golive::SCREEN), share_tip, None, false, can_share).clicked();
+                    toggle_board = super::ctx_row(ui, t, Some(crate::ui::soundboard::SOUNDBOARD), "Open Soundboard", None, false, true).clicked();
+                    if can_invite {
+                        invite = super::ctx_row(ui, t, Some(ADD_PERSON), "Invite", None, false, true).clicked();
+                    }
+                }
+                for tool in tray.iter().rev() {
+                    let r = super::ctx_row(ui, t, Some(tool.glyph), tool.tip, None, false, true);
+                    tool.paint_svg(ui, pos2(r.rect.left() + 18.0, r.rect.center().y), t.interactive_normal);
+                    if r.clicked() {
+                        act = Some(tool.act);
+                    }
+                    if let (TrayAct::Volume, Some((streamer, volume, ..))) = (tool.act, focused) {
+                        let mut v = volume * 100.0;
+                        let (changed, done) = super::voice_menu::slider_row(ui, t, egui::Id::new("call_menu_volume"), "Stream Volume", &mut v, 200.0);
+                        if changed || done {
+                            slid = Some((streamer, v / 100.0, done));
+                        }
+                    }
+                }
+                toggle_camera || toggle_share || toggle_board || invite || act.is_some()
+            });
+            if let Some((streamer, v, done)) = slid {
+                self.set_watch_volume(streamer, v, done);
             }
         }
-        if self.camera.focused.is_some() {
-            // A camera on the stage: full screen, and back to the grid.
-            let full = Rect::from_center_size(pos2(bar.right() - 34.0, cy), vec2(40.0, 40.0));
-            let on = self.camera.fullscreen;
-            let (glyph, tip) = if on { (crate::golive::EXIT_FULLSCREEN, "Exit Full Screen") } else { (crate::golive::FULLSCREEN, "Full Screen") };
-            if round_button(ui, full, egui::Id::new("call_camera_fullscreen"), Color32::TRANSPARENT, overlay(0.16), glyph, 17.0, t.header_primary, tip).clicked() {
-                self.toggle_camera_fullscreen();
+        if toggle_camera {
+            self.toggle_camera();
+        }
+        if toggle_share {
+            if live {
+                self.stop_go_live();
+            } else {
+                self.open_share_picker();
             }
-            let lay = Rect::from_center_size(pos2(bar.right() - 80.0, cy), vec2(40.0, 40.0));
-            if round_button(ui, lay, egui::Id::new("call_camera_grid"), Color32::TRANSPARENT, overlay(0.16), "", 17.0, t.header_primary, "Grid View").clicked() {
-                self.camera.focused = None;
+        }
+        if toggle_board {
+            self.toggle_soundboard(sb);
+        }
+        if invite {
+            if let Some(c) = self.voice.as_ref().map(|v| v.channel) {
+                self.open_invite(c);
             }
-            let icon = super::add_server::tinted_svg("grid-square", include_bytes!("../../assets/call/grid-square.svg"), t.header_primary);
-            egui::Image::new(icon).fit_to_exact_size(vec2(20.0, 20.0)).paint_at(ui, Rect::from_center_size(lay.center(), vec2(20.0, 20.0)));
-        } else if let Some((streamer, volume, fullscreen, muted)) = focused {
-            // Right end: stream volume (click for the slider), full screen and,
-            // while a stream is on the stage, Discord's grid view.
-            let full = Rect::from_center_size(pos2(bar.right() - 34.0, cy), vec2(40.0, 40.0));
-            let vol = Rect::from_center_size(pos2(bar.right() - 80.0, cy), vec2(40.0, 40.0));
-            if round_button(ui, full, egui::Id::new("call_fullscreen"), Color32::TRANSPARENT, overlay(0.16), if fullscreen { crate::golive::EXIT_FULLSCREEN } else { crate::golive::FULLSCREEN }, 17.0, t.header_primary, if fullscreen { "Exit Full Screen" } else { "Full Screen" }).clicked() {
-                self.toggle_watch_fullscreen(streamer);
-            }
-            if !self.golive_ui.stream_grid && !fullscreen {
-                let lay = Rect::from_center_size(pos2(bar.right() - 126.0, cy), vec2(40.0, 40.0));
-                if round_button(ui, lay, egui::Id::new("call_grid_view"), Color32::TRANSPARENT, overlay(0.16), "", 17.0, t.header_primary, "Grid View").clicked() {
-                    self.focus_stream(None);
-                }
-                let icon = super::add_server::tinted_svg("grid-square", include_bytes!("../../assets/call/grid-square.svg"), t.header_primary);
-                egui::Image::new(icon).fit_to_exact_size(vec2(20.0, 20.0)).paint_at(ui, Rect::from_center_size(lay.center(), vec2(20.0, 20.0)));
-                // Hide the participants' strip so the stream fills the call.
-                let hide = self.golive_ui.hide_tiles;
-                let people = Rect::from_center_size(pos2(bar.right() - 172.0, cy), vec2(40.0, 40.0));
-                let fill = if hide { overlay(0.16) } else { Color32::TRANSPARENT };
-                let glyph = if hide { crate::style::icon::EYE_SLASH } else { crate::style::icon::PEOPLE };
-                if round_button(ui, people, egui::Id::new("call_hide_tiles"), fill, overlay(0.16), glyph, 17.0, t.header_primary, if hide { "Show Participants" } else { "Hide Participants" }).clicked() {
-                    self.golive_ui.hide_tiles = !hide;
-                }
-            }
-            let glyph = if muted || volume <= 0.001 { SPEAKER_OFF } else { crate::style::icon::SPEAK };
+        }
+        match (act, focused) {
+            (Some(TrayAct::Full(mode)), _) if on_stage => self.toggle_camera_full(mode),
+            (Some(TrayAct::Full(mode)), Some((streamer, ..))) => self.toggle_watch_full(streamer, mode),
+            (Some(TrayAct::Grid), _) if on_stage => self.camera.focused = None,
+            (Some(TrayAct::Grid), _) => self.focus_stream(None),
+            (Some(TrayAct::People), _) => self.golive_ui.hide_tiles = !self.golive_ui.hide_tiles,
+            (Some(TrayAct::Volume), Some((streamer, ..))) => self.toggle_watch_mute(streamer),
+            _ => {}
+        }
+        // The stream's volume: click to mute, hover for the slider.
+        if let (Some((vol, glyph)), Some((streamer, volume, _, muted))) = (volume_at, focused) {
             let open_id = egui::Id::new("call_stream_volume_open");
             let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
             let vr = ui.interact(vol, egui::Id::new("call_stream_volume"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
@@ -986,6 +1054,85 @@ impl LiteCord {
     }
 }
 
+/// What a button at the call bar's right end does.
+#[derive(Clone, Copy, PartialEq)]
+enum TrayAct {
+    Full(Full),
+    Volume,
+    Grid,
+    People,
+}
+
+struct TrayTool {
+    act: TrayAct,
+    id: &'static str,
+    /// Empty: `svg` is its picture.
+    glyph: &'static str,
+    svg: &'static [u8],
+    tip: &'static str,
+    on: bool,
+}
+
+impl TrayTool {
+    fn paint_svg(&self, ui: &Ui, at: egui::Pos2, color: Color32) {
+        if self.glyph.is_empty() {
+            egui::Image::new(super::add_server::tinted_svg(self.id, self.svg, color)).fit_to_exact_size(vec2(20.0, 20.0)).paint_at(ui, Rect::from_center_size(at, vec2(20.0, 20.0)));
+        }
+    }
+}
+
+/// The buttons for what is on the stage, from the bar's right end inwards. `stream`: it's a
+/// stream (true: with no sound); `grid`: it can go back to the grid; `hidden`: the
+/// participants under it are.
+fn tray_tools(full: Full, stream: Option<bool>, grid: bool, hidden: bool) -> Vec<TrayTool> {
+    let mut out = Vec::with_capacity(5);
+    let on = full == Full::Screen;
+    let (glyph, tip) = if on { (crate::golive::EXIT_FULLSCREEN, "Exit Full Screen") } else { (crate::golive::FULLSCREEN, "Full Screen") };
+    out.push(TrayTool { act: TrayAct::Full(Full::Screen), id: "fullscreen", glyph, svg: &[], tip, on: false });
+    let on = full == Full::Semi;
+    let tip = if on { "Exit Semi Fullscreen" } else { "Semi Fullscreen" };
+    out.push(TrayTool { act: TrayAct::Full(Full::Semi), id: "semi-fullscreen", glyph: "", svg: include_bytes!("../../assets/call/semi-fullscreen.svg"), tip, on });
+    if let Some(silent) = stream {
+        let (glyph, tip) = if silent { (SPEAKER_OFF, "Unmute") } else { (crate::style::icon::SPEAK, "Mute") };
+        out.push(TrayTool { act: TrayAct::Volume, id: "volume", glyph, svg: &[], tip, on: false });
+    }
+    if grid {
+        out.push(TrayTool { act: TrayAct::Grid, id: "grid-square", glyph: "", svg: include_bytes!("../../assets/call/grid-square.svg"), tip: "Grid View", on: false });
+        if stream.is_some() {
+            // Hide the participants' strip so the stream fills the call.
+            let (glyph, tip) = if hidden { (crate::style::icon::EYE_SLASH, "Show Participants") } else { (crate::style::icon::PEOPLE, "Hide Participants") };
+            out.push(TrayTool { act: TrayAct::People, id: "people", glyph, svg: &[], tip, on: hidden });
+        }
+    }
+    out
+}
+
+/// The call bar's hamburger with its margins.
+const MENU_ROOM: f32 = 58.0;
+
+/// How much of the call bar fits side by side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BarFit {
+    All,
+    /// The right end's buttons are in the hamburger menu.
+    Tray,
+    /// So are camera, screen share, soundboard and Invite.
+    Lean,
+}
+
+/// For a bar `bar` wide with `middle` in its centre and `tray` buttons at its right end.
+fn bar_fit(bar: f32, middle: f32, tray: usize, invite: bool) -> BarFit {
+    let side = (bar - middle) / 2.0;
+    let left: f32 = if invite { 52.0 } else { 8.0 };
+    if side >= left.max(8.0 + 46.0 * tray as f32) {
+        BarFit::All
+    } else if tray > 0 && side >= left.max(MENU_ROOM) {
+        BarFit::Tray
+    } else {
+        BarFit::Lean
+    }
+}
+
 /// A 40 px call-bar button (Discord's rounded square). Returns the response.
 #[allow(clippy::too_many_arguments)]
 fn square_button(ui: &mut Ui, rect: Rect, id: egui::Id, fill: Color32, hover: Color32, glyph: &str, color: Color32, tip: &str) -> egui::Response {
@@ -1014,14 +1161,13 @@ fn watch_button_rects(rect: Rect, beside: bool) -> (Rect, Option<Rect>, bool) {
     (b, Some(eye), compact)
 }
 
-/// A stream tile's own buttons, drawn over it: Options and Mute on a stream
+/// A stream tile's own buttons, drawn over it: Mute on a stream
 /// you watch playing there, or "Start watching multiple streams" beside
 /// Watch Stream.
 fn tile_buttons(ui: &mut Ui, rect: Rect, tile: &Tile) -> Option<TileAct> {
     let hovered = ui.rect_contains_pointer(rect);
     if let Some(muted) = tile.stream_muted {
-        let (toggle, options) = crate::golive::stream_buttons(ui, rect, tile.id, muted, hovered);
-        return if toggle { Some(TileAct::Mute) } else { options.map(TileAct::Options) };
+        return crate::golive::stream_mute_button(ui, rect, tile.id, muted, hovered).then_some(TileAct::Mute);
     }
     if !tile.beside || (rect.height() < 130.0 && !hovered) {
         return None;
@@ -1102,10 +1248,17 @@ fn paint_tile_body(ui: &mut Ui, t: &Theme, rect: Rect, tile: &Tile, watched: boo
     } else {
         ui.ctx().animate_bool_with_time(egui::Id::new(("call_speaking", tile.id.0, tile.screen)), tile.speaking, 0.16)
     };
+    // Too low for a name under the avatar (it's in the tooltip).
+    let low = rect.height() < 88.0;
     let show_avatar = !placeholder && (tile.preview.is_some() || tile.stream_preview.is_none() || rect.height() < 130.0);
     if show_avatar {
         let size = (rect.width().min(rect.height() * 1.6) * 0.22).clamp(40.0, 112.0).min(rect.height() * 0.5);
-        let av = Rect::from_center_size(rect.center() - vec2(0.0, rect.height() * 0.03), vec2(size, size));
+        let mut mid = rect.center() - vec2(0.0, rect.height() * 0.03);
+        if !low {
+            // Clear of the name.
+            mid.y = mid.y.min(rect.bottom() - 36.0 - size / 2.0);
+        }
+        let av = Rect::from_center_size(mid, vec2(size, size));
         if s > 0.0 {
             super::avatar_fill(&p, av, 4.0 + 6.0 * s, VOICE_GREEN.gamma_multiply(0.16 * s));
         }
@@ -1148,9 +1301,14 @@ fn paint_tile_body(ui: &mut Ui, t: &Theme, rect: Rect, tile: &Tile, watched: boo
     // Name pill, bottom-left.
     let font = FontId::proportional(13.0);
     let mark = if tile.deafened { Some(crate::style::icon::DEAFENED) } else if tile.muted { Some(MIC_OFF) } else { None };
-    let name_w = if person.name.is_empty() { 64.0 } else { p.layout_no_wrap(person.name.clone(), font.clone(), Color32::WHITE).size().x };
-    let pill_w = (name_w + 20.0 + if mark.is_some() { 20.0 } else { 0.0 }).min(rect.width() - 20.0);
-    let pill = Rect::from_min_size(pos2(rect.left() + 10.0, rect.bottom() - 34.0), vec2(pill_w, 24.0));
+    if low && mark.is_none() {
+        return resp.on_hover_text(&person.name);
+    }
+    let name = super::elide_text_emoji(ui, &person.name, &font, rect.width() - if mark.is_some() { 60.0 } else { 40.0 });
+    let name_w = if low { 0.0 } else if name.is_empty() { 64.0 } else { super::text_emoji_width(ui, &name, &font) };
+    let pill_w = (name_w + if low { 14.0 } else { 20.0 } + if mark.is_some() { 20.0 } else { 0.0 }).min(rect.width() - 20.0);
+    let inset = if low { 4.0 } else { 10.0 };
+    let pill = Rect::from_min_size(pos2(rect.left() + inset, rect.bottom() - 24.0 - inset), vec2(pill_w, 24.0));
     p.rect_filled(pill, 8.0, Color32::from_black_alpha(150));
     let mut x = pill.left() + 10.0;
     if let Some(glyph) = mark {
@@ -1158,12 +1316,15 @@ fn paint_tile_body(ui: &mut Ui, t: &Theme, rect: Rect, tile: &Tile, watched: boo
         p.text(pos2(x + 7.0, pill.center().y), Align2::CENTER_CENTER, glyph, icon_font(13.0), c);
         x += 20.0;
     }
+    if low {
+        return resp.on_hover_text(&person.name);
+    }
     if person.name.is_empty() {
         super::chat_placeholder::name_bar(ui, pos2(x, pill.center().y), name_w, Color32::WHITE);
         return resp;
     }
     let clip = ui.painter_at(pill.shrink2(vec2(6.0, 0.0)));
-    paint_text_emoji(ui, &clip, pos2(x, pill.center().y), &person.name, font, Color32::WHITE);
+    paint_text_emoji(ui, &clip, pos2(x, pill.center().y), &name, font, Color32::WHITE);
     resp.on_hover_text(&person.name)
 }
 
@@ -1183,6 +1344,56 @@ mod tests {
         assert_eq!(cols, 3, "wide areas put people side by side");
         assert_eq!(elapsed(std::time::Duration::from_secs(75)), "1:15");
         assert_eq!(elapsed(std::time::Duration::from_secs(3723)), "1:02:03");
+    }
+
+    #[test]
+    fn semi_fullscreen_leaves_the_title_bar_and_either_mode_leads_to_the_other() {
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 900.0));
+        assert_eq!(Full::Semi.area(window), window.with_min_y(crate::ui::TITLE_BAR));
+        assert_eq!(Full::Screen.area(window), window);
+        assert_eq!(Full::Off.toggled(Full::Semi), Full::Semi);
+        assert_eq!(Full::Semi.toggled(Full::Semi), Full::Off, "the same button again leaves");
+        assert_eq!(Full::Semi.toggled(Full::Screen), Full::Screen);
+        assert_eq!(Full::Screen.toggled(Full::Semi), Full::Semi);
+    }
+
+    #[test]
+    fn tiles_shrink_to_a_low_row_instead_of_being_cut_off() {
+        // Three tiles in the row under a stream in a small window: whole, in one row.
+        let area = vec2(1410.0, 70.0);
+        let (cols, size) = tile_grid(3, area, TILE_GAP);
+        assert_eq!(cols, 3);
+        assert!(size.y <= area.y + 0.1 && size.x >= min_tile_w(area.y) - 0.5, "drawn whole, not scrolled");
+        // In a narrow window too: four people side by side, however small.
+        let area = vec2(400.0, 74.0);
+        let (cols, size) = tile_grid(4, area, TILE_GAP);
+        assert_eq!(cols, 4);
+        assert!(size.x >= min_tile_w(area.y) - 0.5, "drawn whole, not scrolled");
+        // More than fit even so scroll.
+        let (_, size) = tile_grid(30, area, TILE_GAP);
+        assert!(size.x < min_tile_w(area.y) - 0.5);
+        assert!(min_tile_w(20.0) * 9.0 / 16.0 <= 20.1, "never higher than the area");
+        assert_eq!(min_tile_w(600.0), MIN_TILE_W, "a high area keeps the usual least size");
+    }
+
+    #[test]
+    fn a_narrow_call_bar_moves_its_buttons_into_the_menu() {
+        // The middle group is 387 px wide, a stream on the stage has five buttons.
+        assert_eq!(bar_fit(1400.0, 387.0, 5, true), BarFit::All);
+        assert_eq!(bar_fit(700.0, 387.0, 5, false), BarFit::Tray);
+        assert_eq!(bar_fit(425.0, 387.0, 5, false), BarFit::Lean);
+        assert_eq!(bar_fit(425.0, 387.0, 0, false), BarFit::All, "nothing at the right end to make room for");
+        assert_eq!(bar_fit(425.0, 387.0, 0, true), BarFit::Lean, "Invite would be under the microphone");
+    }
+
+    #[test]
+    fn every_row_of_tiles_is_centred() {
+        // Three tiles where six would fit: as far from the left as from the right.
+        assert_eq!(tile_x(0, 3, 6, 200.0), -312.0);
+        assert_eq!(tile_x(2, 3, 6, 200.0) + 200.0, 312.0);
+        // A full row, and the one tile left over on the next.
+        assert_eq!(tile_x(0, 3, 2, 200.0), -206.0);
+        assert_eq!(tile_x(2, 3, 2, 200.0), -100.0);
     }
 
     #[test]
@@ -1359,7 +1570,7 @@ impl LiteCord {
                 }
                 if presence == Presence::InCall {
                     let flags = self.store.voice_flags_in(channel, *id);
-                    let (muted, deafened) = if is_me { (self.self_mute || self.self_deaf, self.self_deaf) } else { (flags.muted, flags.deafened) };
+                    let (muted, deafened) = if is_me { (self.call_muted(), self.self_deaf) } else { (flags.muted, flags.deafened) };
                     if muted || deafened {
                         let badge = pos2(av.right() - 8.0, av.bottom() - 8.0);
                         p.circle_filled(badge, 12.0, Color32::BLACK);
@@ -1403,7 +1614,7 @@ impl LiteCord {
         }
         let bar = Rect::from_min_max(pos2(area.left(), area.bottom() - bar_h), area.max);
         if in_call {
-            if !self.watching_fullscreen() {
+            if !self.call_covered() {
                 self.call_controls(ui, &t, bar, false);
             }
         } else {

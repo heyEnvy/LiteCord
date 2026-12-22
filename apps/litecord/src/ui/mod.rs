@@ -51,7 +51,7 @@ mod nitro_settings;
 mod nitro_subscriber;
 mod gradient;
 mod settings_icons;
-mod shortcuts;
+pub(crate) mod shortcuts;
 mod brand_icons;
 mod sidebar;
 mod typing_fx;
@@ -70,6 +70,7 @@ pub mod channel_menu;
 pub mod user_guild_settings;
 pub mod group_dm;
 pub mod autoscroll;
+pub mod split;
 pub mod text_drag;
 pub mod add_server;
 pub mod request_log;
@@ -80,6 +81,7 @@ pub mod leaving;
 pub mod spotify_player;
 pub mod app_directory;
 pub mod discover;
+pub mod voice_messages;
 pub mod voice_notice;
 pub mod layout;
 pub mod updates;
@@ -198,54 +200,34 @@ impl LiteCord {
                     x -= 8.0;
                     let r = Rect::from_center_size(pos2(x - 14.0, bar.center().y), vec2(28.0, 24.0));
                     x -= 32.0;
-                    let menu = egui::Id::new("title_menu");
-                    let b = ui.interact(r, menu.with("btn"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    let open = ui.memory(|m| m.is_popup_open(menu));
-                    if b.hovered() || open {
-                        ui.painter().rect_filled(r, 4.0, t.bg_hover);
-                    }
-                    let c = if b.hovered() || open { t.header_primary } else { t.interactive_normal };
-                    for dy in [-5.0, 0.0, 5.0] {
-                        ui.painter().rect_filled(Rect::from_center_size(r.center() + vec2(0.0, dy), vec2(14.0, 2.0)), 1.0, c);
-                    }
-                    a11y(&b, egui::WidgetType::Button, crate::i18n::tr("Menu"));
-                    if b.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(menu));
-                    }
-                    if open {
-                        let (mut picked, mut toggle_layout) = (false, false);
-                        let area = egui::Area::new(menu).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(pos2(r.right(), bar.bottom() + 4.0)).constrain(true).show(ctx, |ui| {
-                            ctx_menu_frame(&t).show(ui, |ui| {
-                                ui.set_width(200.0);
-                                if main {
-                                    if ctx_row(ui, &t, Some(icon::HELP), "Help", None, false, true).clicked() {
-                                        ctx.open_url(egui::OpenUrl::new_tab("https://support.discord.com"));
-                                        picked = true;
-                                    }
-                                    if ctx_row(ui, &t, Some(icon::INBOX), "Inbox", None, false, true).clicked() {
-                                        open_inbox = Some(pos2(r.right(), bar.bottom() + 4.0));
-                                        picked = true;
-                                    }
-                                    let label = if self.layout_editing { "Done Editing Layout" } else { "Edit Layout" };
-                                    if ctx_row(ui, &t, Some(icon::EDIT), label, None, false, true).clicked() {
-                                        toggle_layout = true;
-                                        picked = true;
-                                    }
-                                }
-                                if let Some((ready, _, tip)) = &update_btn {
-                                    if ctx_row(ui, &t, Some(icon::DOWNLOAD), tip, None, false, *ready).clicked() {
-                                        update = true;
-                                        picked = true;
-                                    }
-                                }
-                            });
-                        });
-                        if toggle_layout {
-                            self.layout_editing = !self.layout_editing;
+                    let mut toggle_layout = false;
+                    overflow_menu(ui, &t, r, egui::Id::new("title_menu"), false, |ui| {
+                        let mut picked = false;
+                        if main {
+                            if ctx_row(ui, &t, Some(icon::HELP), "Help", None, false, true).clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab("https://support.discord.com"));
+                                picked = true;
+                            }
+                            if ctx_row(ui, &t, Some(icon::INBOX), "Inbox", None, false, true).clicked() {
+                                open_inbox = Some(pos2(r.right(), bar.bottom() + 4.0));
+                                picked = true;
+                            }
+                            let label = if self.layout_editing { "Done Editing Layout" } else { "Edit Layout" };
+                            if ctx_row(ui, &t, Some(icon::EDIT), label, None, false, true).clicked() {
+                                toggle_layout = true;
+                                picked = true;
+                            }
                         }
-                        if picked || (!b.clicked() && (area.response.clicked_elsewhere() || ui.input(|i| i.key_pressed(egui::Key::Escape)))) {
-                            ui.memory_mut(|m| m.close_popup());
+                        if let Some((ready, _, tip)) = &update_btn {
+                            if ctx_row(ui, &t, Some(icon::DOWNLOAD), tip, None, false, *ready).clicked() {
+                                update = true;
+                                picked = true;
+                            }
                         }
+                        picked
+                    });
+                    if toggle_layout {
+                        self.layout_editing = !self.layout_editing;
                     }
                 }
                 if main && !collapsed {
@@ -353,9 +335,13 @@ impl LiteCord {
                 // Where you are, centred.
                 // Discord: 14 px medium, a 16 px icon (4 px corners) 8 px before it.
                 if let Some((icon_url, label)) = location {
-                    let galley = ui.painter().layout_no_wrap(label, crate::style::medium(14.0), t.text_normal);
-                    let w = galley.size().x + if icon_url.is_some() { 24.0 } else { 0.0 };
-                    let mut pos = pos2(bar.center().x - w / 2.0, bar.center().y);
+                    // (In a narrow window: cut to fit between the buttons, and beside the middle.)
+                    let icon_w = if icon_url.is_some() { 24.0 } else { 0.0 };
+                    let font = crate::style::medium(14.0);
+                    let label = elide_text_emoji(ui, &label, &font, (x - left - 16.0 - icon_w).max(0.0)).into_owned();
+                    let galley = ui.painter().layout_no_wrap(label, font, t.text_normal);
+                    let w = galley.size().x + icon_w;
+                    let mut pos = pos2((bar.center().x - w / 2.0).min(x - 8.0 - w).max(left + 8.0), bar.center().y);
                     if let Some(u) = icon_url {
                         let r = Rect::from_center_size(pos2(pos.x + 8.0, pos.y), vec2(16.0, 16.0));
                         if let Some(a) = u.strip_prefix("acronym:") {
@@ -444,6 +430,14 @@ impl LiteCord {
         let start = std::time::Instant::now();
         // Members / Server Boosts / Server Shop replace the chat.
         let guild_page = self.guild_page_active();
+        let new_thread = self.compose.new_thread.as_ref().is_some_and(|d| Some(d.channel) == self.current_channel || Some(d.channel) == self.split.chat);
+        let room = ctx.available_rect().width();
+        self.place_split(self.search.is_some() || new_thread, guild_page, room);
+        // (Messages being picked on the right side stay picked.)
+        let left = self.current_channel.filter(|_| !guild_page && !self.showing_call_view());
+        if let Some(ch) = self.split.shown.filter(|r| self.picked_msgs.0 == *r).or(left).or(self.split.shown) {
+            self.message_select_input(ch);
+        }
         // (The member list and the DM profile sit under the chat header, as in
         // Discord: see `chat_side_panel`.)
         if self.search.is_some() {
@@ -452,29 +446,38 @@ impl LiteCord {
                 .resizable(false)
                 .frame(Frame::none().fill(t.bg_primary))
                 .show(ctx, |ui| self.search_panel(ui));
-        } else if self.compose.new_thread.as_ref().is_some_and(|d| Some(d.channel) == self.current_channel) {
+        } else if new_thread {
             SidePanel::right("new_thread")
                 .exact_width(420.0)
                 .resizable(false)
                 .frame(Frame::none().fill(t.bg_primary))
                 .show(ctx, |ui| self.new_thread_panel(ui));
-        } else if let Some(th) = self.split_thread().filter(|_| !guild_page) {
+        } else if let Some(side) = self.split.shown {
             // "Open threads in split view": the thread beside its channel, as
-            // in Discord: 450 px at least, leaving the channel 315.
-            let most = (ctx.screen_rect().width() - 315.0).max(450.0);
-            SidePanel::right("thread_split")
-                .default_width(450.0)
-                .width_range(450.0..=most)
+            // in Discord: 450 px at least, leaving the channel 315. A chat in
+            // split view starts at half the room instead.
+            let (id, width, least, left) = if self.split.chat == Some(side) {
+                ("chat_split", room / 2.0, split::CHAT_MIN, split::CHAT_MIN)
+            } else {
+                ("thread_split", 450.0, 450.0, 315.0)
+            };
+            let rect = SidePanel::right(id)
+                .default_width(width)
+                .width_range(least..=(room - left).max(least))
                 .resizable(true)
                 .show_separator_line(false)
                 .frame(Frame::none().fill(t.bg_primary))
                 .show(ctx, |ui| {
                     let r = ui.max_rect();
                     ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0_f32, t.border_subtle));
-                    if self.voice_chat_panel(ui, th) {
-                        self.thread_panel = None;
+                    self.note_side_press(ui, true);
+                    if self.voice_chat_panel(ui, side) {
+                        self.close_right_side(side);
                     }
-                });
+                })
+                .response
+                .rect;
+            self.split.rect = Some(rect);
         }
         self.perf.add("right panel", start);
         let start = std::time::Instant::now();
@@ -482,6 +485,7 @@ impl LiteCord {
             .frame(Frame::none().fill(fill(t.bg_primary)))
             .show(ctx, |ui| {
                 paint_theme_surface(ctx, ui.painter(), ui.max_rect(), 0.0, surface::CHAT, &t);
+                self.note_side_press(ui, false);
                 if guild_page {
                     self.guild_page_ui(ui)
                 } else if self.showing_call_view() {
@@ -503,7 +507,10 @@ impl LiteCord {
             self.user_panel_at = panel;
             ctx.request_repaint();
         }
-        self.content_frame(ctx, &lay, servers, content_top, sidebar.filter(|_| !lay.channels_first()), notice, panel);
+        // (Its layer would be over a stream in Semi Fullscreen.)
+        if !self.call_covered() {
+            self.content_frame(ctx, &lay, servers, content_top, sidebar.filter(|_| !lay.channels_first()), notice, panel);
+        }
         if let Some(rect) = panel {
             self.floating_user_panel(ctx, rect);
         }
@@ -790,10 +797,10 @@ impl LiteCord {
     /// and channel lists.
     /// Under the chat header, on the right: the member list (server text
     /// channels and group DMs) or the DM's profile, unless search / a new
-    /// thread has the window's right side.
+    /// thread / a second chat has the window's right side.
     pub(crate) fn chat_side_panel(&mut self, ui: &mut Ui) {
         let t = self.theme.clone();
-        if self.search.is_some() || self.compose.new_thread.as_ref().is_some_and(|d| Some(d.channel) == self.current_channel) || self.split_thread().is_some() {
+        if self.search.is_some() || self.compose.new_thread.as_ref().is_some_and(|d| Some(d.channel) == self.current_channel) || self.split.shown.is_some() {
             return;
         }
         let in_guild_text = self.current_guild.is_some()
@@ -806,6 +813,9 @@ impl LiteCord {
         let lay = &self.prefs.window.layout;
         let (left, width) = (lay.members_left, lay.members_width.clamp(layout::MEMBERS_MIN, layout::MEMBERS_MAX));
         let editing = self.layout_editing;
+        if (group.is_some() || in_guild_text) && !editing && !self.members_fit(ui.available_width()) {
+            return;
+        }
         let slide = (width * (1.0 - motion::progress(&ctx, members_slide(), motion::Spring::SLIDE))).max(0.0);
         let dx = if left { -slide } else { slide };
         let panel = |id: &'static str| {
@@ -914,6 +924,12 @@ impl LiteCord {
         }
     }
 
+    /// A chat area `w` wide has room for the member list beside a chat still
+    /// wide enough to use.
+    pub(crate) fn members_fit(&self, w: f32) -> bool {
+        w - self.prefs.window.layout.members_width.clamp(layout::MEMBERS_MIN, layout::MEMBERS_MAX) >= 300.0
+    }
+
     /// The floating user panel's height (Discord's --custom-app-panels-height):
     /// the 56 px account row inside a 1 px border, plus "Voice Connected" in a
     /// call (a line more with Rencord's CallTimer).
@@ -1017,7 +1033,11 @@ impl LiteCord {
         if ctx.input(|i| i.raw.hovered_files.is_empty()) || self.bot_modal.is_some() {
             return;
         }
-        let Some(ch) = self.current_channel else { return };
+        let Some(ch) = self.drop_chat(ctx) else { return };
+        if self.split.shown.is_some() {
+            // (Which chat it is follows the mouse, which wakes nothing now.)
+            ctx.request_repaint();
+        }
         let t = &self.theme;
         let screen = ctx.screen_rect();
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Foreground, egui::Id::new("drop_overlay")));
@@ -1036,8 +1056,10 @@ impl LiteCord {
             return;
         }
         let t = self.theme.clone();
+        // (Above the voice message bar of the chat at that edge, whose buttons they would cover.)
+        let bar = self.split.shown.or(self.current_channel).filter(|&ch| self.voice_messages.bar_in(ch)).map_or(0.0, |_| voice_messages::BAR_HEIGHT);
         egui::Area::new(egui::Id::new("toasts"))
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -96.0))
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -96.0 - bar))
             .order(Order::Tooltip)
             .interactable(false)
             .show(ctx, |ui| {
@@ -3049,6 +3071,64 @@ pub fn a11y(resp: &Response, kind: egui::WidgetType, label: impl std::fmt::Displ
     resp.widget_info(|| egui::WidgetInfo::labeled(kind, enabled, &label));
 }
 
+/// Where the open [`overflow_menu`] is noted, and whether it was drawn since the last frame.
+fn open_overflow_menu() -> egui::Id {
+    egui::Id::new("open_overflow_menu")
+}
+
+/// Once a frame, before anything is drawn: closes an [`overflow_menu`] whose button is gone
+/// (another page opened, or its row has room again). Left open, it would keep Escape and
+/// clicks from everything that waits for menus.
+pub fn close_left_overflow_menu(ctx: &egui::Context) {
+    let Some((menu, drawn)) = ctx.data(|d| d.get_temp::<(egui::Id, bool)>(open_overflow_menu())) else { return };
+    if drawn {
+        ctx.data_mut(|d| d.insert_temp(open_overflow_menu(), (menu, false)));
+        return;
+    }
+    ctx.data_mut(|d| d.remove::<(egui::Id, bool)>(open_overflow_menu()));
+    if ctx.memory(|m| m.is_popup_open(menu)) {
+        ctx.memory_mut(|m| m.close_popup());
+    }
+}
+
+/// The hamburger button in `r` that a row's buttons go into when they don't fit, and its
+/// menu, under it (`above`: over it). `rows` draws the menu; true: something was picked.
+pub fn overflow_menu(ui: &mut Ui, t: &Theme, r: Rect, menu: egui::Id, above: bool, rows: impl FnOnce(&mut Ui) -> bool) {
+    let b = ui.interact(r, menu.with("btn"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    a11y(&b, egui::WidgetType::Button, crate::i18n::tr("Menu"));
+    let open = ui.memory(|m| m.is_popup_open(menu));
+    if b.hovered() || open {
+        ui.painter().rect_filled(r, 4.0, t.bg_hover);
+    }
+    let c = if b.hovered() || open { t.header_primary } else { t.interactive_normal };
+    let (w, step) = if r.height() > 30.0 { (18.0, 6.0) } else { (14.0, 5.0) };
+    for dy in [-step, 0.0, step] {
+        ui.painter().rect_filled(Rect::from_center_size(r.center() + vec2(0.0, dy), vec2(w, 2.0)), 1.0, c);
+    }
+    if b.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(menu));
+    }
+    if ui.memory(|m| m.is_popup_open(menu)) {
+        ui.data_mut(|d| d.insert_temp(open_overflow_menu(), (menu, true)));
+    }
+    if !open {
+        return;
+    }
+    let (pivot, at) = if above { (Align2::RIGHT_BOTTOM, r.right_top() - vec2(0.0, 8.0)) } else { (Align2::RIGHT_TOP, r.right_bottom() + vec2(0.0, 8.0)) };
+    let area = egui::Area::new(menu).order(egui::Order::Foreground).pivot(pivot).fixed_pos(at).constrain(true).show(ui.ctx(), |ui| {
+        ui.ctx().move_to_top(ui.layer_id());
+        ctx_menu_frame(t)
+            .show(ui, |ui| {
+                ui.set_width(220.0);
+                rows(ui)
+            })
+            .inner
+    });
+    if area.inner || (!b.clicked() && (area.response.clicked_elsewhere() || ui.input(|i| i.key_pressed(egui::Key::Escape)))) {
+        ui.memory_mut(|m| m.close_popup());
+    }
+}
+
 /// One context-menu row as Discord draws it: label in 14/18 medium,
 /// text-strong (red for danger); an optional 20 px icon 8 px in on the left
 /// (text-subtle, white while hovered) and an optional glyph on the right
@@ -3331,5 +3411,36 @@ mod group_dm_icon_tests {
         super::HIDE_AVATAR_DECORATIONS.store(true, Relaxed);
         assert!(super::decoration_uri(&user, false).is_none());
         super::HIDE_AVATAR_DECORATIONS.store(false, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod overflow_menu_tests {
+    use super::*;
+
+    /// Its button gone (another page, or room for the row again), the menu
+    /// closes, so Escape isn't kept for it; while drawn it stays.
+    #[test]
+    fn an_overflow_menu_closes_when_its_button_is_gone() {
+        let ctx = egui::Context::default();
+        let menu = egui::Id::new("test_menu");
+        let frame = |drawn: bool| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                close_left_overflow_menu(ctx);
+                if drawn {
+                    let t = Theme::default();
+                    egui::CentralPanel::default().show(ctx, |ui| overflow_menu(ui, &t, Rect::from_min_size(pos2(50.0, 50.0), vec2(32.0, 32.0)), menu, false, |_| false));
+                }
+            });
+            ctx.memory(|m| m.any_popup_open())
+        };
+        frame(true);
+        ctx.memory_mut(|m| m.open_popup(menu));
+        assert!(frame(true) && frame(true) && frame(true), "stays open while drawn");
+        frame(false);
+        assert!(!frame(false), "closed once it isn't");
+        // Someone else's popup isn't touched.
+        ctx.memory_mut(|m| m.open_popup(egui::Id::new("other")));
+        assert!(frame(false) && frame(false));
     }
 }

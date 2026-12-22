@@ -1102,6 +1102,8 @@ pub struct NavState {
     pub channel_scroll: Vec<(Option<Id>, f32)>,
     /// Open chat tabs (up to 24).
     pub tabs: Vec<Id>,
+    /// The chat open to the right in split view.
+    pub split: Option<Id>,
     /// Unsent non-empty message drafts (up to 32 channels, max 2 KB each).
     pub drafts: Vec<(Id, String)>,
 }
@@ -1794,7 +1796,7 @@ impl LiteCord {
         } else {
             self.store.channels.remove(&channel);
             if self.current_channel == Some(channel) {
-                self.current_channel = None;
+                self.leave_chat();
                 self.friends_open = true;
                 self.requests_open = true;
             }
@@ -1807,7 +1809,7 @@ impl LiteCord {
         self.friends_open = true;
         self.requests_open = false;
         self.store_page = Some(page);
-        self.current_channel = None;
+        self.leave_chat();
         match page {
             StorePage::Quests => self.backend.send(Command::FetchQuests),
             StorePage::Shop if !matches!(self.shop, Some(Ok(_))) => {
@@ -1828,7 +1830,7 @@ impl LiteCord {
         self.friends_open = true;
         self.requests_open = true;
         self.store_page = None;
-        self.current_channel = None;
+        self.leave_chat();
         let missing: Vec<Id> = self
             .store
             .channels
@@ -2102,14 +2104,14 @@ impl LiteCord {
         }
     }
 
-    /// Files dropped onto the window go to the current channel (a bot's
-    /// form, while open, takes them instead).
+    /// Files dropped onto the window go to the chat they're dropped on (a
+    /// bot's form, while open, takes them instead).
     pub fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if dropped.is_empty() || self.bot_modal.is_some() {
             return;
         }
-        let Some(channel) = self.current_channel else { return };
+        let Some(channel) = self.drop_chat(ctx) else { return };
         for f in dropped {
             match (f.path, f.bytes) {
                 (Some(path), _) => self.add_upload_paths(channel, vec![path]),
@@ -2367,18 +2369,20 @@ mod tests {
     }
 
     #[test]
-    fn nav_state_persists_tabs_and_drafts_and_reads_old_files() {
+    fn nav_state_persists_tabs_split_and_drafts_and_reads_old_files() {
         use discord::model::Id;
         let old: super::NavState = serde_json::from_str(r#"{"guild":null,"channel":"42"}"#).unwrap();
-        assert!(old.tabs.is_empty() && old.drafts.is_empty());
+        assert!(old.tabs.is_empty() && old.drafts.is_empty() && old.split.is_none());
         let nav = super::NavState {
             tabs: vec![Id(10), Id(20)],
+            split: Some(Id(30)),
             drafts: vec![(Id(10), "hello draft".into())],
             ..Default::default()
         };
         let raw = serde_json::to_string(&nav).unwrap();
         let back: super::NavState = serde_json::from_str(&raw).unwrap();
         assert_eq!(back.tabs, vec![Id(10), Id(20)]);
+        assert_eq!(back.split, Some(Id(30)));
         assert_eq!(back.drafts, vec![(Id(10), "hello draft".to_string())]);
     }
 

@@ -234,6 +234,8 @@ shasum -a 256 -c LiteCord-<version>-macos-universal.dmg.sha256
   for it) and an audio player for attachments.
 - Emoji (Twemoji, jumbo emoji), reactions, and emoji, GIF and sticker pickers.
 - Uploads by button, drag and drop or paste, including screenshots and copied files.
+- Recording and sending voice messages, with a listen before you send. Discord offers this mainly on
+  phones, so using it from a computer could make an account stand out.
 - Discord's message menu and hover toolbar, the red NEW line and the "new messages since…" bar.
 - Forum channels, threads and the Threads list.
 
@@ -263,6 +265,8 @@ shasum -a 256 -c LiteCord-<version>-macos-universal.dmg.sha256
 - Go Live: share a screen or window at 720p, 1080p or source quality and 15 to 60 fps, with audio
   (Windows 10 version 2004 or newer, or Linux with PulseAudio or PipeWire). Watch other people's
   streams, up to four at once, each in its own tile, or one on the stage with the call below it.
+  Semi Fullscreen fills the screen with a stream or camera but keeps the title bar and taskbar in
+  reach.
 - The soundboard: every server's sounds and Discord's, and you hear the ones others play.
 
 ### Profiles and presence
@@ -286,6 +290,7 @@ shasum -a 256 -c LiteCord-<version>-macos-universal.dmg.sha256
   member list or user panel to a side, or click one to send it across. The server list can also
   run as a row along the top or bottom. Resize the lists, hide a panel with its handle, and Reset
   puts Discord's layout back.
+- **Split view**: right-click a channel, a DM or a chat tab to keep that chat open beside the others.
 - A Dock-style magnify for the server list, in a column or a row.
 - Square avatars, if you prefer them.
 - Vencord and BetterDiscord themes through [LiteMods](#litemods).

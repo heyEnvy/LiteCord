@@ -38,6 +38,7 @@ mod activity;
 mod agc;
 mod audio;
 mod ogg_opus;
+mod ogg_writer;
 mod capture;
 mod crypto;
 mod echo;
@@ -82,7 +83,7 @@ use tokio::sync::{oneshot, watch};
 use transport::{Controls, Credentials, Status};
 use zeroize::Zeroizing;
 
-pub use audio::call_input_level_db;
+pub use audio::{VoiceRecorder, VoiceRecording, call_input_level_db};
 pub use ogg_opus::{OPUS_RATE, OggOpus};
 pub(crate) use presentation::{PlaybackFrame, Presentation};
 pub use settings::{

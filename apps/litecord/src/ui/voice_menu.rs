@@ -11,6 +11,7 @@
 
 use super::SizedOffScreen;
 use crate::app::{LiteCord, SettingsTab};
+use crate::golive::Full;
 use crate::style::{icon, icon_font, overlay, rgba, Theme};
 use discord::model::{permissions, Id};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Frame, Margin, Order, Rect, Rounding, Sense, Stroke, Ui};
@@ -107,7 +108,7 @@ enum Act {
     ChangeQuality,
     SetStreamQuality(Option<u32>, Option<u32>),
     StopStreaming,
-    StreamFullscreen(Id),
+    StreamFull(Id, Full),
     WatchStream(Id),
     StopWatching(Id),
     LocalMute(Id),
@@ -281,7 +282,8 @@ pub fn slider_row(ui: &mut Ui, t: &Theme, id: egui::Id, label: &str, value: &mut
 /// [`slider_row`] with its own text for the bubble (decibels, say).
 pub fn slider_row_fmt(ui: &mut Ui, t: &Theme, id: egui::Id, label: &str, value: &mut f32, max: f32, text: impl Fn(f32) -> String) -> (bool, bool) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
-    ui.painter().text(pos2(row.left() + 8.0, row.top() + 17.0), Align2::LEFT_CENTER, crate::i18n::tr(label), label_font(), t.text_normal);
+    let label = super::elide_text_emoji(ui, crate::i18n::tr(label), &label_font(), row.width() - 16.0);
+    ui.painter().text(pos2(row.left() + 8.0, row.top() + 17.0), Align2::LEFT_CENTER, label, label_font(), t.text_normal);
     let track = Rect::from_min_max(pos2(row.left() + 8.0, row.top() + 30.0), pos2(row.right() - 8.0, row.top() + 54.0));
     paint_slider_fmt(ui, t, id, track, value, max, text)
 }
@@ -412,7 +414,7 @@ impl LiteCord {
             self.voice_ui.want_devices(ctx);
         }
         let in_call = self.voice.as_ref().is_some_and(|v| v.connected);
-        let level = if in_call && !self.self_mute && !self.self_deaf { voice::call_input_level_db() } else { -100.0 };
+        let level = if in_call && !self.call_muted() { voice::call_input_level_db() } else { -100.0 };
         if in_call && matches!(kind, VoiceMenuKind::Input | VoiceMenuKind::CallMic) {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -461,7 +463,7 @@ impl LiteCord {
             VoiceMenuKind::User(uid, _) | VoiceMenuKind::Stream(uid) => self.watched_stream_volume(uid),
             _ => None,
         };
-        let fullscreen = matches!(kind, VoiceMenuKind::Stream(s) if self.watch_is_fullscreen(s));
+        let full = if let VoiceMenuKind::Stream(s) = kind { self.watch_full(s) } else { Full::Off };
         let stream_muted = matches!(kind, VoiceMenuKind::Stream(s) if self.watch_muted(s));
         let (attenuate, mut strength) = (self.voice_ui.prefs.stream_attenuation, self.voice_ui.prefs.stream_attenuation_strength);
         let own_camera_shown = self.store.me_id().is_some_and(|me| !self.voice_ui.video_disabled(me));
@@ -507,7 +509,7 @@ impl LiteCord {
             .show(ctx, |ui| {
                 menu_frame(&t).show(ui, |ui| {
                     // Discord's "More Options" is a little wider (its labels are long).
-                    let width = if kind == VoiceMenuKind::CallMore { 256.0 } else { MENU_W };
+                    let width = if matches!(kind, VoiceMenuKind::CallMore | VoiceMenuKind::Stream(_)) { 256.0 } else { MENU_W };
                     ui.set_width(width - 2.0 * PAD);
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     let mut sub = |ui: &mut Ui, which: Sub, label: &str, subtitle: &str| {
@@ -656,8 +658,11 @@ impl LiteCord {
                                 }
                             }
                             separator(ui, &t);
-                            if item_row(ui, &t, None, if fullscreen { "Exit Full Screen" } else { "Full Screen" }, false).clicked() {
-                                acts.push(Act::StreamFullscreen(streamer));
+                            if item_row(ui, &t, None, if full == Full::Semi { "Exit Semi Fullscreen" } else { "Semi Fullscreen" }, false).clicked() {
+                                acts.push(Act::StreamFull(streamer, Full::Semi));
+                            }
+                            if item_row(ui, &t, None, if full == Full::Screen { "Exit Full Screen" } else { "Full Screen" }, false).clicked() {
+                                acts.push(Act::StreamFull(streamer, Full::Screen));
                             }
                         }
                         VoiceMenuKind::StreamQuality => {
@@ -1016,8 +1021,8 @@ impl LiteCord {
                 }
                 Act::UserVolume(uid, v, done) => self.set_user_volume(uid, v, done),
                 Act::StreamVolume(uid, v, done) => self.set_watch_volume(uid, v / 100.0, done),
-                Act::StreamFullscreen(uid) => {
-                    self.toggle_watch_fullscreen(uid);
+                Act::StreamFull(uid, mode) => {
+                    self.toggle_watch_full(uid, mode);
                     close = true;
                 }
                 Act::WatchStream(uid) => {
@@ -1049,7 +1054,7 @@ impl LiteCord {
                 }
                 Act::Mention(uid) => {
                     // Into the chat you're looking at (the call's own chat in the call view).
-                    if let Some(ch) = self.current_channel {
+                    if let Some(ch) = self.active_chat() {
                         let draft = self.drafts.entry(ch).or_default();
                         if !draft.is_empty() && !draft.ends_with(' ') {
                             draft.push(' ');

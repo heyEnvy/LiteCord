@@ -11,10 +11,15 @@ const AREA: &str = "text_drag_area";
 /// egui's own limit for a click (farther is a drag).
 const CLICK_DIST: f32 = 6.0;
 
-/// Where the chat's messages are this frame: a press waits only there.
+/// Where a chat's messages are this frame (split view shows two chats): a
+/// press waits only there.
 pub fn note_area(ctx: &Context, rect: Rect) {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(Id::new(AREA), (rect, pass)));
+    ctx.data_mut(|d| {
+        let areas = d.get_temp_mut_or_default::<Vec<(Rect, u64)>>(Id::new(AREA));
+        areas.retain(|(_, at)| *at == pass);
+        areas.push((rect, pass));
+    });
 }
 
 #[derive(Default)]
@@ -35,7 +40,8 @@ impl TextDrag {
     /// From `raw_input_hook`.
     pub fn filter(&mut self, ctx: &Context, raw: &mut RawInput) {
         let pass = ctx.cumulative_pass_nr();
-        let area = ctx.data(|d| d.get_temp::<(Rect, u64)>(Id::new(AREA))).filter(|(_, at)| at + 1 >= pass).map(|(r, _)| r);
+        let areas = ctx.data(|d| d.get_temp::<Vec<(Rect, u64)>>(Id::new(AREA))).unwrap_or_default();
+        let in_chat = |p: Pos2| areas.iter().any(|(r, at)| at + 1 >= pass && r.contains(p));
         let events = std::mem::take(&mut raw.events);
         raw.events.extend(self.give_back.take());
         // Held, and the pointer has reached text: the press goes there.
@@ -50,7 +56,7 @@ impl TextDrag {
                     raw.events.push(e);
                 }
                 Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers }
-                    if self.held.is_none() && self.over_nothing && modifiers.is_none() && area.is_some_and(|a| a.contains(pos)) =>
+                    if self.held.is_none() && self.over_nothing && modifiers.is_none() && in_chat(pos) =>
                 {
                     self.held = Some((pos, modifiers));
                     self.pointer = Some(pos);

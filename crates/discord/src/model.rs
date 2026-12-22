@@ -127,6 +127,7 @@ pub mod permissions {
     pub const CHANGE_NICKNAME: u64 = 1 << 26;
     pub const MANAGE_ROLES: u64 = 1 << 28;
     pub const USE_EXTERNAL_STICKERS: u64 = 1 << 37;
+    pub const SEND_VOICE_MESSAGES: u64 = 1 << 46;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -1671,8 +1672,10 @@ impl Message {
     }
 
     /// Discord's IS_VOICE_MESSAGE flag: one audio attachment with a waveform, and no text.
+    pub const VOICE_MESSAGE: u64 = 1 << 13;
+
     pub fn is_voice_message(&self) -> bool {
-        self.flags & (1 << 13) != 0
+        self.flags & Self::VOICE_MESSAGE != 0
     }
 
     pub fn nonce_string(&self) -> Option<String> {
@@ -1782,9 +1785,20 @@ pub struct OutgoingMessage {
     pub allowed_mentions: Option<AllowedMentions>,
     #[serde(skip)]
     pub uploads: Vec<Upload>,
+    /// Set for a voice message: its one upload is the recording.
+    #[serde(skip)]
+    pub voice: Option<VoiceClip>,
     /// The answer to a captcha Discord demanded for this message, solved by the person.
     #[serde(skip)]
     pub captcha: Option<CaptchaAnswer>,
+}
+
+/// What Discord is told about a voice message's recording.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceClip {
+    pub duration_secs: f64,
+    /// Loudness over time: up to 256 bytes, base64.
+    pub waveform: String,
 }
 
 /// A solved captcha, sent back with the request that Discord challenged.

@@ -137,7 +137,9 @@ impl LiteCord {
                         let style_color = super::name_style_colors(user).and_then(|c| c.first().copied()).map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
                         let color = if has_role_color { name_color(member_roles) } else { style_color.unwrap_or_else(|| name_color(member_roles)) };
                         let y = if sub.is_some() { inner.center().y - 8.0 } else { inner.center().y };
-                        let galley = painter.layout_no_wrap(name, font, color);
+                        // (A server tag after a long name keeps its place.)
+                        let room = painter.clip_rect().right() - av.right() - 12.0 - if user.server_tag().is_some() { 52.0 } else { 0.0 };
+                        let galley = painter.layout_no_wrap(super::elide_text_emoji(ui, &name, &font, room).into_owned(), font, color);
                         let name_w = galley.size().x;
                         painter.galley(pos2(av.right() + 12.0, y - galley.size().y / 2.0), galley, color);
                         if !dim {
@@ -1134,9 +1136,12 @@ impl LiteCord {
     /// Open `channel` at `msg` (Discord's "Jump"): now if the channel's
     /// messages are here, else once they've loaded.
     pub(super) fn jump_to(&mut self, channel: Id, msg: Id) {
-        let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-        self.current_guild = guild;
-        self.select_channel(Some(channel));
+        // (On the right side already, it's scrolled there.)
+        if self.split.shown != Some(channel) {
+            let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+            self.current_guild = guild;
+            self.select_channel(Some(channel));
+        }
         if self.store.messages.contains_key(&channel) {
             self.jump_to_message(channel, msg, 0);
         } else {

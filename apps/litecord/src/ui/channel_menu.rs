@@ -33,6 +33,8 @@ pub enum ChannelAct {
     CopyId,
     /// Keep it open as a tab above the chat, or close its tab.
     Tab,
+    /// Open its chat to the right of the open one, or close it there.
+    Split,
     /// Category: fold it in the channel list, or unfold it.
     Collapse,
     /// Category: fold every category of the server.
@@ -103,6 +105,9 @@ impl LiteCord {
         rows.push(item(None, "Copy Link", ChannelAct::CopyLink));
         if !voice {
             rows.push(item(None, if self.tabs.contains(&ch) { "Close Tab" } else { "Open in New Tab" }, ChannelAct::Tab));
+        }
+        if let Some((label, enabled)) = self.split_row(ch) {
+            rows.push(Row::Item { glyph: None, label: crate::i18n::tr(label).into(), sub: None, act: ChannelAct::Split, danger: false, enabled });
         }
         rows.push(Row::Sep);
         if voice {
@@ -271,6 +276,7 @@ impl LiteCord {
                 }
                 self.nav_dirty.set(Some(std::time::Instant::now()));
             }
+            ChannelAct::Split => self.toggle_split(ch),
             ChannelAct::OpenChat => {
                 self.guild_pages.open = None;
                 self.select_channel(Some(ch));

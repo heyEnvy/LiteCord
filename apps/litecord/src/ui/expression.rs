@@ -1181,7 +1181,7 @@ impl LiteCord {
         self.gif_search_tick();
         let Some(p) = self.compose.expression.as_ref() else { return };
         // Gone with its channel, or a reaction picker took over.
-        if self.current_channel != Some(p.channel) || self.emoji_picker.is_some() {
+        if self.active_chat() != Some(p.channel) || self.emoji_picker.is_some() {
             self.close_expression();
             return;
         }
@@ -1553,7 +1553,7 @@ impl LiteCord {
             None => {
                 let mut body = json!({ "content": "", "sticker_ids": [id.to_string()], "nonce": Id::from_timestamp_ms(crate::app::now_ms()).0.to_string() });
                 // Replying: the sticker is the reply, like a GIF or text would be.
-                if let Some(r) = self.reply.take_if(|r| r.channel == channel) {
+                if let Some(r) = self.reply.remove(&channel) {
                     body["message_reference"] = json!({ "message_id": r.msg.to_string(), "channel_id": channel.to_string() });
                     if !r.mention {
                         body["allowed_mentions"] = json!({ "parse": ["users", "roles", "everyone"], "replied_user": false });
@@ -1583,7 +1583,8 @@ impl LiteCord {
     fn emoji_sections(&self, query: &str, rules: EmojiRules, reacting: bool) -> Sections<EmojiItem> {
         let search = crate::emoji::Search::new(query);
         let tone = crate::emoji::skin_tone();
-        let first = rules.here.or(self.current_guild);
+        // (A DM beside a server's chat has no server emoji of its own.)
+        let first = rules.here.or(self.current_guild.filter(|_| self.active_chat() == self.current_channel));
         let frecency = self.compose.frecency.as_ref();
         let top = first.map(|g| self.top_emoji(g)).unwrap_or_default();
         // (The minute: rankings age with the clock.)

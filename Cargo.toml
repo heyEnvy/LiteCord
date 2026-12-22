@@ -18,6 +18,12 @@ rust-version = "1.98"
 [profile.dev.package."*"]
 opt-level = 2
 
+# tract's debug-only model check rejects two constants of one name, which it makes itself
+# when it loads DeepFilterNet3 for an AVX-512 processor (GitHub's machines). Release
+# builds never had the check: without it here too, the voice tests run what is shipped.
+[profile.dev.package.tract-core]
+debug-assertions = false
+
 [profile.release]
 lto = "thin"
 strip = true

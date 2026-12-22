@@ -938,6 +938,42 @@ fn menu_row(ui: &mut Ui, t: &crate::style::Theme, glyph: &str, label: &str, dang
 }
 
 /// A 32×32 icon button in the channel header toolbar.
+/// What a chat header button does.
+#[derive(Clone, Copy, PartialEq)]
+enum HeaderAct {
+    Members,
+    GroupMembers,
+    Profile,
+    Invite,
+    Pins,
+    Video,
+    Voice,
+    Notify,
+    Threads,
+}
+
+struct HeaderTool {
+    act: HeaderAct,
+    glyph: &'static str,
+    on: bool,
+    tip: &'static str,
+    enabled: bool,
+}
+
+/// Room for a chat header `full` wide, its place wanting `place` and `tools` buttons
+/// beside the search box: (the buttons go into a hamburger menu, the search box's width,
+/// 0 where there's no room for one).
+fn header_fit(full: f32, place: f32, tools: usize) -> (bool, f32) {
+    let rest = 20.0;
+    if place + tools as f32 * 40.0 + 244.0 + rest <= full {
+        (false, 244.0)
+    } else {
+        // (The name gives way before the search box.)
+        let left = full - place.min(110.0) - 40.0 - rest;
+        (true, if left < 100.0 { 0.0 } else { (full - place - 40.0 - rest).clamp(100.0, 244.0) })
+    }
+}
+
 fn header_icon(ui: &mut Ui, t: &crate::style::Theme, glyph: &str, active: bool, tip: &str) -> Response {
     // Discord: 32 px buttons, 20 px icons in --text-muted (white when on / hovered).
     let (r, b) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
@@ -1005,7 +1041,7 @@ impl LiteCord {
             return;
         }
         let t = self.theme.clone();
-        let (mut go, mut close) = (None, None);
+        let (mut go, mut close, mut menu) = (None, None, None);
         egui::ScrollArea::horizontal().id_salt("chat_tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for &id in &self.tabs {
@@ -1020,6 +1056,9 @@ impl LiteCord {
                     if resp.middle_clicked() {
                         close = Some(id);
                     }
+                    if resp.secondary_clicked() {
+                        menu = Some((id, c.guild_id.is_some(), resp.interact_pointer_pos().unwrap_or(resp.rect.center())));
+                    }
                     if ui.small_button("×").on_hover_text(crate::i18n::tr("Close Tab")).clicked() {
                         close = Some(id);
                     }
@@ -1031,6 +1070,11 @@ impl LiteCord {
         if let Some(id) = close {
             self.tabs.retain(|&c| c != id);
             self.nav_dirty.set(Some(std::time::Instant::now()));
+        }
+        match menu {
+            Some((id, true, at)) => self.open_channel_menu(id, at),
+            Some((id, false, at)) => self.open_dm_menu(id, at),
+            None => {}
         }
         if let Some(id) = go {
             self.current_guild = self.store.channels.get(&id).and_then(|c| c.guild_id);
@@ -1087,16 +1131,14 @@ impl LiteCord {
             self.hidden_lock_screen(ui, &channel);
             return;
         }
-        self.message_select_input(ch);
 
-        let (mut open_pins, mut toggle_members, mut do_search, mut toggle_profile) = (false, false, false, false);
+        let mut do_search = false;
+        // The header button clicked, and where it is (or the hamburger it was in).
+        let mut picked: Option<(HeaderAct, Rect)> = None;
         // The search box (for its list of filters) and a row picked with the keyboard.
         // (Ctrl+F focuses it by this id: see shortcuts.rs.)
         let search_id = egui::Id::new("chat_search_input");
         let mut search_bar: Option<(Rect, Option<usize>)> = None;
-        let mut open_notify: Option<Rect> = None;
-        let (mut start_call, mut start_video, mut toggle_group_members, mut open_invite) = (false, false, false, false);
-        let mut open_threads: Option<Pos2> = None;
         let mut go_parent: Option<Id> = None;
         let is_forum = channel_kind::is_forum(channel.kind);
         let is_dm = channel.kind == channel_kind::DM;
@@ -1108,13 +1150,70 @@ impl LiteCord {
             Some(g) => g.guild.name.clone(),
             None => channel.recipients.first().filter(|_| is_dm).map_or_else(|| name.clone(), |u| u.username.clone()),
         };
+        // The header's buttons, from the search box leftwards.
+        let mut tools: Vec<HeaderTool> = Vec::with_capacity(5);
+        let members_fit = self.members_fit(ui.available_width());
+        let mut tool = |act, glyph, on, tip, enabled| tools.push(HeaderTool { act, glyph, on, tip: crate::i18n::tr(tip), enabled });
+        if channel.guild_id.is_some() {
+            tool(HeaderAct::Members, icon::PEOPLE, self.show_members, if self.show_members { "Hide Member List" } else { "Show Member List" }, members_fit);
+        } else if is_group {
+            let on = self.show_group_members;
+            tool(HeaderAct::GroupMembers, icon::PEOPLE, on, if on { "Hide Member List" } else { "Show Member List" }, members_fit);
+        } else if is_dm {
+            // Discord offers the profile panel only in a window at
+            // least 1132 px wide (greyed out, "(Unavailable)", below).
+            let on = self.show_dm_profile;
+            if super::dm_profile_fits(ui.ctx()) {
+                tool(HeaderAct::Profile, icon::USER_CIRCLE, on, if on { "Hide User Profile" } else { "Show User Profile" }, true);
+            } else {
+                tool(HeaderAct::Profile, icon::USER_CIRCLE, false, "Show User Profile (Unavailable)", false);
+            }
+        }
+        // Discord: "Invite to Group DM", or in a DM "Add Friends to DM"
+        // (a new group with them); not with bots.
+        if with_people && (is_group || channel.recipients.first().is_some_and(|u| !u.bot)) {
+            tool(HeaderAct::Invite, icon::GROUP_PLUS, self.group_invite_open(ch), if is_group { "Invite to Group DM" } else { "Add Friends to DM" }, true);
+        }
+        // (A forum has posts, not messages: nothing to pin.)
+        if !is_forum {
+            tool(HeaderAct::Pins, icon::PIN, self.pins.is_some(), "Pinned Messages", true);
+        }
+        // DMs and group DMs: Discord's "Start Video Call" and "Start
+        // Voice Call" (joins the call; Discord rings the others). The
+        // camera is Windows-only in LiteCord so far.
+        if with_people {
+            let in_call = self.voice.as_ref().is_some_and(|v| v.channel == ch);
+            if cfg!(windows) {
+                tool(HeaderAct::Video, crate::camera::CAMERA, in_call && self.camera.on.is_some(), "Start Video Call", true);
+            }
+            tool(HeaderAct::Voice, icon::PHONE_CALL, in_call, if in_call { "Show Call" } else { "Start Voice Call" }, true);
+        }
+        // Discord's bell: mute the channel, or change its notifications
+        // (not in a server you only preview, where Discord has none).
+        if let Some(g) = channel.guild_id {
+            if !self.store.lurking.contains(&g) {
+                let muted = self.store.muted_channels.contains(&ch);
+                tool(HeaderAct::Notify, if muted { icon::BELL_SLASH } else { icon::BELL }, self.voice_menu_open(super::voice_menu::VoiceMenuKind::Notify(ch)), "Notification Settings", true);
+            }
+            if !channel_kind::is_thread(channel.kind) && !is_forum {
+                tool(HeaderAct::Threads, icon::THREADS, self.threads_popout.is_some(), "Threads", true);
+            }
+        }
         TopBottomPanel::top("chat_header")
             .exact_height(super::HEADER)
             // Discord: 15 px in on the left, 8 px on the right.
             .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin { left: 15.0, right: 8.0, top: 0.0, bottom: 0.0 }))
             .show_inside(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let left_w = (ui.available_width() - 420.0).max(120.0);
+                    // Too narrow for the buttons beside the name? They go into one
+                    // hamburger menu instead of overlapping it.
+                    let name_font = crate::style::medium(16.0);
+                    let thread_of = channel.parent_id.filter(|_| channel_kind::is_thread(channel.kind)).and_then(|p| self.store.channels.get(&p));
+                    let parent_w = thread_of.map_or(0.0, |p| ui.painter().layout_no_wrap(Store::channel_label(p), name_font.clone(), t.text_muted).size().x + 40.0);
+                    let place_w = 40.0 + parent_w + super::text_emoji_width(ui, &name, &name_font).min(220.0);
+                    let full_w = ui.available_width();
+                    let (stowed, search_w) = header_fit(full_w, place_w, tools.len());
+                    let left_w = (full_w - search_w - 20.0 - 40.0 * if stowed { 1.0 } else { tools.len() as f32 }).max(60.0);
                     ui.scope(|ui| {
                         ui.set_max_width(left_w);
                         if channel.guild_id.is_some() {
@@ -1127,21 +1226,10 @@ impl LiteCord {
                             // Discord: a 20 px avatar 16 px in, its status dot cut into
                             // the bottom-right corner.
                             ui.add_space(1.0);
-                            let (r, _) = ui.allocate_exact_size(vec2(20.0, 24.0), Sense::hover());
-                            let r = Rect::from_center_size(r.center(), vec2(20.0, 20.0));
-                            let other = channel.recipients.first().filter(|_| is_dm);
-                            let picture = match other {
-                                Some(u) => Some(u.avatar_or_default(48)),
-                                None if is_group => Some(super::group_dm_icon(ui.ctx(), &channel, 48)),
-                                None => None,
-                            };
-                            paint_avatar(ui, r, picture, &name);
-                            if let Some(u) = other {
-                                super::paint_status_dot(ui, r.right_bottom() - vec2(3.0, 3.0), 3.0, self.store.dot_status(u.id), t.bg_primary);
-                            }
+                            self.dm_header_avatar(ui, &channel, &name);
                         }
                         // A thread: its channel first ("resources ›"), which takes you back.
-                        if let Some(parent) = channel.parent_id.filter(|_| channel_kind::is_thread(channel.kind)).and_then(|p| self.store.channels.get(&p)) {
+                        if let Some(parent) = thread_of {
                             let label = Label::new(RichText::new(Store::channel_label(parent)).font(crate::style::medium(16.0)).color(t.text_muted)).selectable(false).sense(Sense::click());
                             if ui.add(label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 go_parent = Some(parent.id);
@@ -1154,7 +1242,8 @@ impl LiteCord {
                         let y = ui.max_rect().center().y;
                         let x = ui.cursor().min.x;
                         let painter = ui.painter().clone();
-                        let r = super::paint_text_emoji(ui, &painter, pos2(x, y), &name, crate::style::medium(16.0), t.header_primary);
+                        let shown = super::elide_text_emoji(ui, &name, &name_font, ui.available_width().max(24.0));
+                        let r = super::paint_text_emoji(ui, &painter, pos2(x, y), &shown, name_font, t.header_primary);
                         ui.allocate_exact_size(vec2(r.width(), 24.0), Sense::hover());
                         // A DM: the other person's activity in a pill 16 px after the
                         // name (Discord: 14 px icon, 4 px, 14 px medium text; 2 x 4 px
@@ -1190,144 +1279,119 @@ impl LiteCord {
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        // Search box: Discord's 244 × 32, a hairline border on the
-                        // surface, 14 px medium placeholder, magnifier on the right.
-                        let (sr, _) = ui.allocate_exact_size(vec2(244.0, 32.0), Sense::hover());
-                        ui.painter().rect_stroke(sr, 8.0, Stroke::new(1.0_f32, crate::style::rgba(145, 145, 150, 51)));
-                        let icon_r = Rect::from_min_size(pos2(sr.right() - 25.0, sr.top() + 4.0), vec2(24.0, 24.0));
-                        ui.painter().text(icon_r.center(), Align2::CENTER_CENTER, icon::SEARCH, icon_font(14.0), t.interactive_normal);
-                        let text_r = Rect::from_min_max(pos2(sr.left() + 7.0, sr.top() + 1.0), pos2(icon_r.left() - 2.0, sr.bottom() - 1.0));
-                        // "Search A Long Server Na…": cut to fit, like Discord.
-                        let hint_color = Color32::from_rgb(166, 166, 174);
-                        let mut hint = crate::i18n::trf("Search {place}", &[("place", &place)]);
-                        let fits = |s: &str| ui.painter().layout_no_wrap(s.to_string(), crate::style::medium(14.0), hint_color).size().x <= text_r.width() - 2.0;
-                        if !fits(&hint) {
-                            while hint.chars().count() > 8 && !fits(&format!("{hint}…")) {
-                                hint.pop();
+                        if search_w > 0.0 {
+                            // Search box: Discord's 244 × 32 (less when narrow), a hairline border on the
+                            // surface, 14 px medium placeholder, magnifier on the right.
+                            let (sr, _) = ui.allocate_exact_size(vec2(search_w, 32.0), Sense::hover());
+                            ui.painter().rect_stroke(sr, 8.0, Stroke::new(1.0_f32, crate::style::rgba(145, 145, 150, 51)));
+                            let icon_r = Rect::from_min_size(pos2(sr.right() - 25.0, sr.top() + 4.0), vec2(24.0, 24.0));
+                            ui.painter().text(icon_r.center(), Align2::CENTER_CENTER, icon::SEARCH, icon_font(14.0), t.interactive_normal);
+                            let text_r = Rect::from_min_max(pos2(sr.left() + 7.0, sr.top() + 1.0), pos2(icon_r.left() - 2.0, sr.bottom() - 1.0));
+                            // "Search A Long Server Na…": cut to fit, like Discord.
+                            let hint_color = Color32::from_rgb(166, 166, 174);
+                            let mut hint = crate::i18n::trf("Search {place}", &[("place", &place)]);
+                            let fits = |s: &str| ui.painter().layout_no_wrap(s.to_string(), crate::style::medium(14.0), hint_color).size().x <= text_r.width() - 2.0;
+                            if !fits(&hint) {
+                                while hint.chars().count() > 8 && !fits(&format!("{hint}…")) {
+                                    hint.pop();
+                                }
+                                hint = format!("{}…", hint.trim_end());
                             }
-                            hint = format!("{}…", hint.trim_end());
+                            let key_pick = self.search_keys(ui.ctx(), search_id);
+                            let search = ui.put(
+                                text_r,
+                                TextEdit::singleline(&mut self.search_input)
+                                    .id(search_id)
+                                    .frame(false)
+                                    .font(crate::style::medium(14.0))
+                                    .hint_text(RichText::new(hint).font(crate::style::medium(14.0)).color(hint_color))
+                                    .desired_width(text_r.width())
+                                    .vertical_align(Align::Center)
+                                    .margin(vec2(0.0, 0.0)),
+                            );
+                            ui.add_space(4.0);
+                            do_search = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.search_input.trim().is_empty();
+                            search_bar = Some((sr, key_pick));
                         }
-                        let key_pick = self.search_keys(ui.ctx(), search_id);
-                        let search = ui.put(
-                            text_r,
-                            TextEdit::singleline(&mut self.search_input)
-                                .id(search_id)
-                                .frame(false)
-                                .font(crate::style::medium(14.0))
-                                .hint_text(RichText::new(hint).font(crate::style::medium(14.0)).color(hint_color))
-                                .desired_width(text_r.width())
-                                .vertical_align(Align::Center)
-                                .margin(vec2(0.0, 0.0)),
-                        );
-                        ui.add_space(4.0);
-                        do_search = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.search_input.trim().is_empty();
-                        search_bar = Some((sr, key_pick));
-                        if channel.guild_id.is_some() {
-                            let r = header_icon(ui, &t, icon::PEOPLE, self.show_members, if self.show_members { crate::i18n::tr("Hide Member List") } else { crate::i18n::tr("Show Member List") });
-                            toggle_members = r.clicked();
-                        } else if is_group {
-                            let on = self.show_group_members;
-                            toggle_group_members = header_icon(ui, &t, icon::PEOPLE, on, if on { crate::i18n::tr("Hide Member List") } else { crate::i18n::tr("Show Member List") }).clicked();
-                        } else if is_dm {
-                            // Discord offers the profile panel only in a window at
-                            // least 1132 px wide (greyed out, "(Unavailable)", below).
-                            if super::dm_profile_fits(ui.ctx()) {
-                                let on = self.show_dm_profile;
-                                let r = header_icon(ui, &t, icon::USER_CIRCLE, on, if on { crate::i18n::tr("Hide User Profile") } else { crate::i18n::tr("Show User Profile") });
-                                toggle_profile = r.clicked();
-                            } else {
-                                let (r, b) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-                                super::paint_icon(ui.painter(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), icon::USER_CIRCLE, t.text_muted.gamma_multiply(0.5));
-                                b.on_hover_text(crate::i18n::tr("Show User Profile (Unavailable)"));
-                            }
-                        }
-                        // Discord: "Invite to Group DM", or in a DM "Add Friends to DM"
-                        // (a new group with them); not with bots.
-                        if with_people && (is_group || channel.recipients.first().is_some_and(|u| !u.bot)) {
-                            let tip = if is_group { crate::i18n::tr("Invite to Group DM") } else { crate::i18n::tr("Add Friends to DM") };
-                            open_invite = header_icon(ui, &t, icon::GROUP_PLUS, self.group_invite_open(ch), tip).clicked();
-                        }
-                        // (A forum has posts, not messages: nothing to pin.)
-                        if !is_forum {
-                            let r = header_icon(ui, &t, icon::PIN, self.pins.is_some(), crate::i18n::tr("Pinned Messages"));
-                            // Where the pins popout hangs (also when a pin notice opens it).
-                            ui.ctx().data_mut(|d| d.insert_temp(super::members::pins_button_id(), r.rect));
-                            open_pins = r.clicked();
-                        }
-                        // DMs and group DMs: Discord's "Start Video Call" and "Start
-                        // Voice Call" (joins the call; Discord rings the others). The
-                        // camera is Windows-only in LiteCord so far.
-                        if with_people {
-                            let in_call = self.voice.as_ref().is_some_and(|v| v.channel == ch);
-                            if cfg!(windows) {
-                                let filming = in_call && self.camera.on.is_some();
-                                start_video = header_icon(ui, &t, crate::camera::CAMERA, filming, crate::i18n::tr("Start Video Call")).clicked();
-                            }
-                            start_call = header_icon(ui, &t, icon::PHONE_CALL, in_call, if in_call { crate::i18n::tr("Show Call") } else { crate::i18n::tr("Start Voice Call") }).clicked();
-                        }
-                        // Discord's bell: mute the channel, or change its notifications
-                        // (not in a server you only preview, where Discord has none).
-                        if let Some(g) = channel.guild_id {
-                            if !self.store.lurking.contains(&g) {
-                                let kind = super::voice_menu::VoiceMenuKind::Notify(ch);
-                                let muted = self.store.muted_channels.contains(&ch);
-                                let r = header_icon(ui, &t, if muted { icon::BELL_SLASH } else { icon::BELL }, self.voice_menu_open(kind), crate::i18n::tr("Notification Settings"));
+                        let menu = egui::Id::new("chat_header_menu");
+                        let mut pins_at = None;
+                        if stowed {
+                            let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                            pins_at = Some(r);
+                            super::overflow_menu(ui, &t, r, menu, false, |ui| {
+                                for x in tools.iter().rev() {
+                                    if super::ctx_row(ui, &t, Some(x.glyph), x.tip, None, false, x.enabled).clicked() {
+                                        picked = Some((x.act, r));
+                                    }
+                                }
+                                picked.is_some()
+                            });
+                        } else {
+                            for x in &tools {
+                                if !x.enabled {
+                                    let (r, b) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                                    super::paint_icon(ui.painter(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), x.glyph, t.text_muted.gamma_multiply(0.5));
+                                    b.on_hover_text(x.tip);
+                                    continue;
+                                }
+                                let r = header_icon(ui, &t, x.glyph, x.on, x.tip);
+                                if x.act == HeaderAct::Pins {
+                                    pins_at = Some(r.rect);
+                                }
                                 if r.clicked() {
-                                    open_notify = Some(r.rect);
+                                    picked = Some((x.act, r.rect));
                                 }
                             }
-                            // (Right to left: Threads sits before the bell.)
-                            if !channel_kind::is_thread(channel.kind) && !is_forum {
-                                let r = header_icon(ui, &t, icon::THREADS, self.threads_popout.is_some(), crate::i18n::tr("Threads"));
-                                if r.clicked() {
-                                    open_threads = Some(r.rect.right_bottom() + vec2(0.0, 8.0));
-                                }
-                            }
+                        }
+                        // Where the pins popout hangs (also when a pin notice opens it).
+                        if let Some(r) = pins_at {
+                            ui.ctx().data_mut(|d| d.insert_temp(super::members::pins_button_id(), r));
                         }
                     });
                 });
             });
-        if let Some(rect) = open_notify {
+        let hit = |act| picked.filter(|(a, _)| *a == act).map(|(_, r)| r);
+        if let Some(rect) = hit(HeaderAct::Notify) {
             self.toggle_voice_menu(super::voice_menu::VoiceMenuKind::Notify(ch), rect);
         }
-        if toggle_members {
+        if hit(HeaderAct::Members).is_some() {
             self.show_members = !self.show_members;
             if self.show_members {
                 super::motion::start(ui.ctx(), super::members_slide());
             }
         }
-        if toggle_group_members {
+        if hit(HeaderAct::GroupMembers).is_some() {
             self.show_group_members = !self.show_group_members;
             if self.show_group_members {
                 super::motion::start(ui.ctx(), super::members_slide());
             }
         }
-        if open_invite {
+        if hit(HeaderAct::Invite).is_some() {
             if self.group_invite_open(ch) {
                 self.group_invite = None;
             } else {
                 self.open_group_invite(ch);
             }
         }
-        if start_video {
+        if hit(HeaderAct::Video).is_some() {
             self.start_dm_video_call(ch);
         }
         if let Some(parent) = go_parent {
             self.select_channel(Some(parent));
             return;
         }
-        if start_call {
+        if hit(HeaderAct::Voice).is_some() {
             self.start_dm_call(ch);
         }
-        if let Some(at) = open_threads {
+        if let Some(at) = hit(HeaderAct::Threads).map(|r| r.right_bottom() + vec2(0.0, 8.0)) {
             if self.threads_popout.take().is_none() {
                 self.open_threads_popout(ch, at);
             }
         }
-        if toggle_profile {
+        if hit(HeaderAct::Profile).is_some() {
             self.show_dm_profile = !self.show_dm_profile;
         }
-        if open_pins {
+        if hit(HeaderAct::Pins).is_some() {
             if self.pins.as_ref().is_some_and(|p| p.0 == ch) {
                 self.pins = None;
             } else {
@@ -1364,7 +1428,17 @@ impl LiteCord {
             };
             // Room left under it for a few messages and the message box.
             let max = (full - 140.0).max(min);
-            TopBottomPanel::top(egui::Id::new(("dm_call_area", mode)))
+            // The panel would keep its height in pixels: once squeezed by a small
+            // window, small for good. In a window of another height it starts
+            // over, at the share of it you dragged it to if you did.
+            let (ctx, id) = (ui.ctx().clone(), egui::Id::new(("dm_call_area", mode)));
+            let size_id = id.with("size");
+            let was = ctx.data(|d| d.get_temp::<CallAreaSize>(size_id));
+            if was.is_some_and(|w| w.full != full) {
+                ctx.data_mut(|d| d.remove::<egui::containers::panel::PanelState>(id));
+            }
+            let height = was.and_then(|w| w.share).map_or(height, |share| share * full).max(min);
+            let shown = TopBottomPanel::top(id)
                 .show_separator_line(false)
                 .resizable(true)
                 .default_height(height.min(max))
@@ -1377,6 +1451,8 @@ impl LiteCord {
                     ui.set_min_height(ui.max_rect().height());
                     self.dm_call_panel(ui, ch)
                 });
+            let now = CallAreaSize::after(was, full, shown.response.rect.height());
+            ctx.data_mut(|d| d.insert_temp(size_id, now));
         }
 
         // Forum and media channels: their posts.
@@ -1394,13 +1470,37 @@ impl LiteCord {
             return;
         }
 
+        self.chat_body(ui, &channel, &name, egui::Id::new("chat_body"));
+    }
+
+    /// The small avatar before a DM's or group DM's name in a chat header.
+    fn dm_header_avatar(&self, ui: &mut Ui, channel: &Channel, name: &str) {
+        let (r, _) = ui.allocate_exact_size(vec2(20.0, 24.0), Sense::hover());
+        let r = Rect::from_center_size(r.center(), vec2(20.0, 20.0));
+        let other = channel.recipients.first().filter(|_| channel.kind == channel_kind::DM);
+        let picture = match other {
+            Some(u) => Some(u.avatar_or_default(48)),
+            None if channel.kind == channel_kind::GROUP_DM => Some(super::group_dm_icon(ui.ctx(), channel, 48)),
+            None => None,
+        };
+        paint_avatar(ui, r, picture, name);
+        if let Some(u) = other {
+            super::paint_status_dot(ui, r.right_bottom() - vec2(3.0, 3.0), 3.0, self.store.dot_status(u.id), self.theme.bg_primary);
+        }
+    }
+
+    /// A chat under its header: the message box (or what Discord puts in its
+    /// place) and the messages. `id`: its panels', as two can be open at once.
+    fn chat_body(&mut self, ui: &mut Ui, channel: &Channel, name: &str, id: egui::Id) {
+        let t = self.theme.clone();
+        let ch = channel.id;
         self.ensure_loaded(ch);
 
         let system_dm = channel.kind == channel_kind::DM && channel.recipients.first().is_some_and(|u| u.system);
         if channel.is_message_request {
             // A message request: accept or decline before you can reply.
             let mut answer = None;
-            TopBottomPanel::bottom("request_bar")
+            TopBottomPanel::bottom(id.with("request_bar"))
                 .show_separator_line(false)
                 .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin { left: 16.0, right: 16.0, top: 4.0, bottom: 16.0 }))
                 .show_inside(ui, |ui| answer = request_bar(ui, &t));
@@ -1412,18 +1512,18 @@ impl LiteCord {
             // Discord's official-notifications DM can't be replied to.
             let title = crate::i18n::tr("This chat is reserved for official Discord notifications.");
             let subtitle = crate::i18n::tr("Discord will never ask you for your password or account token.");
-            if chat_blocker(ui, &t, "system_notice", Some(icon::SHIELD), title, Some(subtitle), crate::i18n::tr("Learn More")) {
+            if chat_blocker(ui, &t, id.with("system_notice"), Some(icon::SHIELD), title, Some(subtitle), crate::i18n::tr("Learn More")) {
                 ui.ctx().open_url(egui::OpenUrl::new_tab("https://support.discord.com/hc/en-us/articles/360036118732"));
             }
-        } else if !self.store.can_send(&channel) && self.followable(&channel) {
+        } else if !self.store.can_send(channel) && self.followable(channel) {
             // A server's announcement channel you can't post in: Discord's Follow.
             let title = crate::i18n::tr("Follow to get this channel's updates in your own server.");
-            if chat_blocker(ui, &t, "follow_notice", None, title, None, crate::i18n::tr("Follow")) {
+            if chat_blocker(ui, &t, id.with("follow_notice"), None, title, None, crate::i18n::tr("Follow")) {
                 self.open_follow(ch);
             }
-        } else if !self.store.can_send(&channel) {
+        } else if !self.store.can_send(channel) {
             // Discord's locked box instead of the composer.
-            TopBottomPanel::bottom("no_permission")
+            TopBottomPanel::bottom(id.with("no_permission"))
                 .show_separator_line(false)
                 .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin { left: 16.0, right: 16.0, top: 2.0, bottom: 24.0 }))
                 .show_inside(ui, |ui| {
@@ -1439,13 +1539,13 @@ impl LiteCord {
                     );
                 });
         } else {
-            TopBottomPanel::bottom("composer")
+            TopBottomPanel::bottom(id.with("composer"))
                 .show_separator_line(false)
                 // Discord: the box 8 px from the sides and the bottom.
                 .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin { left: 8.0, right: 8.0, top: 2.0, bottom: 8.0 }))
                 .show_inside(ui, |ui| {
                     super::gray_text(ui, true);
-                    self.composer(ui, ch, &channel, &name);
+                    self.composer(ui, ch, channel, name);
                     super::gray_text(ui, false);
                 });
         }
@@ -1454,7 +1554,7 @@ impl LiteCord {
             let mut actions = Vec::new();
             let mut editing = self.editing.take();
             super::gray_text(ui, true);
-            self.message_list(ui, &channel, &name, &mut editing, &mut actions);
+            self.message_list(ui, channel, name, &mut editing, &mut actions);
             super::gray_text(ui, false);
             self.editing = editing;
             for a in actions {
@@ -1468,39 +1568,59 @@ impl LiteCord {
     /// first if it isn't the open one; with it off, in the chat's place.
     pub(crate) fn open_thread(&mut self, id: Id) {
         let Some(c) = self.store.channels.get(&id) else { return };
-        self.current_guild = c.guild_id;
         let split = self.account_proto.bool(&[6, 3]).unwrap_or(true);
+        if split && c.parent_id.is_some_and(|p| self.thread_over_split(p)) {
+            self.set_thread(Some(id));
+            return;
+        }
+        self.current_guild = c.guild_id;
         match c.parent_id.filter(|p| split && self.store.channels.contains_key(p)) {
             Some(parent) => {
                 self.select_channel(Some(parent));
-                self.thread_panel = Some(id);
+                self.set_thread(Some(id));
             }
             None => self.select_channel(Some(id)),
         }
     }
 
-    /// The thread open beside the open channel, if any.
-    pub(crate) fn split_thread(&self) -> Option<Id> {
-        self.thread_panel.filter(|th| self.store.channels.get(th).is_some_and(|c| c.parent_id.is_some() && c.parent_id == self.current_channel))
-    }
-
     /// The chat of a voice channel beside its call (Discord's chat bubble), or
-    /// of a thread beside its channel: header with ×, the messages, and the
-    /// message box. Returns true when it should close.
+    /// the right side's: a thread or the chat in split view. Header with ×, the
+    /// messages, and the message box. Returns true when it should close.
     pub(super) fn voice_chat_panel(&mut self, ui: &mut Ui, ch: Id) -> bool {
         let t = self.theme.clone();
         let Some(channel) = self.store.channels.get(&ch).cloned() else { return true };
         let name = self.store.label(&channel);
         let thread = channel_kind::is_thread(channel.kind);
+        let split = self.split.chat == Some(ch) && self.current_channel != Some(ch);
+        let id = egui::Id::new(("side_chat", self.split.shown == Some(ch)));
         let mut close = false;
         ui.painter().rect_filled(ui.max_rect(), 0.0, t.bg_primary);
-        TopBottomPanel::top("vc_chat_header")
-            .exact_height(44.0)
+        TopBottomPanel::top(id.with("header"))
+            // (In split view, level with the header beside it.)
+            .exact_height(if split { super::HEADER } else { 44.0 })
             .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin::symmetric(14.0, 0.0)))
             .show_inside(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new(if thread { icon::THREAD } else { icon::MESSAGE }).font(icon_font(16.0)).color(t.interactive_normal));
-                    ui.add(Label::new(bold(&name).size(15.0).color(t.header_primary)).truncate());
+                    if split && channel.guild_id.is_none() {
+                        self.dm_header_avatar(ui, &channel, &name);
+                    } else {
+                        let glyph = if split { super::channel_icon(channel.kind) } else if thread { icon::THREAD } else { icon::MESSAGE };
+                        let glyph = if split && self.store.is_private(&channel) { super::locked_icon(glyph) } else { glyph };
+                        ui.label(RichText::new(glyph).font(icon_font(16.0)).color(t.interactive_normal));
+                    }
+                    if split {
+                        // The name with its emoji as pictures, then its server
+                        // if there's room, both cut short of the ×.
+                        let painter = ui.painter().clone();
+                        let (x, y, end) = (ui.cursor().min.x, ui.max_rect().center().y, ui.max_rect().right() - 36.0);
+                        let (r, _) = super::paint_topic(ui, &painter, pos2(x, y), &name, crate::style::medium(16.0), t.header_primary, (end - x).max(0.0));
+                        let left = r.right() + 8.0;
+                        if let Some(g) = channel.guild_id.and_then(|g| self.store.guilds.get(&g)).filter(|_| end - left > 32.0) {
+                            super::paint_topic(ui, &painter, pos2(left, y), &g.guild.name, FontId::proportional(13.0), t.text_muted, end - left);
+                        }
+                    } else {
+                        ui.add(Label::new(bold(&name).size(15.0).color(t.header_primary)).truncate());
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1508,38 +1628,17 @@ impl LiteCord {
                             ui.painter().rect_filled(r, 6.0, t.bg_hover);
                         }
                         ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::CLOSE, icon_font(12.0), t.interactive_normal);
-                        close = resp.on_hover_text(crate::i18n::tr(if thread { "Close Thread" } else { "Close Chat" })).clicked();
+                        close = resp.on_hover_text(crate::i18n::tr(if split { "Close Split View" } else if thread { "Close Thread" } else { "Close Chat" })).clicked();
                     });
                 });
             });
-        self.ensure_loaded(ch);
-        if self.store.can_send(&channel) {
-            TopBottomPanel::bottom("vc_chat_composer")
-                .show_separator_line(false)
-                .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin { left: 10.0, right: 10.0, top: 2.0, bottom: 8.0 }))
-                .show_inside(ui, |ui| {
-                    super::gray_text(ui, true);
-                    self.composer(ui, ch, &channel, &name);
-                    super::gray_text(ui, false);
-                });
-        }
-        CentralPanel::default().frame(Frame::none().fill(t.page(t.bg_primary))).show_inside(ui, |ui| {
-            let mut actions = Vec::new();
-            let mut editing = self.editing.take();
-            super::gray_text(ui, true);
-            self.message_list(ui, &channel, &name, &mut editing, &mut actions);
-            super::gray_text(ui, false);
-            self.editing = editing;
-            for a in actions {
-                self.apply_action(a);
-            }
-        });
+        self.chat_body(ui, &channel, &name, id);
         close
     }
 
     /// Rencord's MessageSelect, before the chat is drawn: whether Ctrl/Cmd + Shift
     /// is picking messages, and Ctrl/Cmd + C / Esc on the picked ones.
-    fn message_select_input(&mut self, ch: Id) {
+    pub(super) fn message_select_input(&mut self, ch: Id) {
         let Some(plugin) = self.rencord.enabled(rencord::plugins::message_select::ID) else {
             self.picking = false;
             self.picked_msgs.1.clear();
@@ -1624,8 +1723,9 @@ impl LiteCord {
                 }
             }
             UiAction::JumpToNew(ch) => {
-                let Some(n) = self.new_since.filter(|n| n.channel == ch) else { return };
-                self.new_since = Some(crate::app::NewSince { bar: false, ..n });
+                let Some(n) = self.new_since.get_mut(&ch) else { return };
+                n.bar = false;
+                let n = *n;
                 let me = self.store.me_id();
                 // The first message you missed; if that's older than what's
                 // loaded, the last one you read (older pages load until it is).
@@ -1638,7 +1738,7 @@ impl LiteCord {
             UiAction::MarkRead(ch) => self.mark_channel_read(ch),
             UiAction::MarkUnreadFrom { channel, msg } => self.mark_unread(channel, msg),
             UiAction::HideNewBar(ch) => {
-                if let Some(n) = self.new_since.as_mut().filter(|n| n.channel == ch) {
+                if let Some(n) = self.new_since.get_mut(&ch) {
                     n.bar = false;
                 }
             }
@@ -1680,7 +1780,7 @@ impl LiteCord {
                     if let Some(v) = &mut self.embed_view {
                         v.stop();
                     }
-                    self.video_channel = self.current_channel;
+                    self.video_channel = self.active_chat();
                     self.video_player = Some(crate::video_player::VideoPlayer::start(&self.ctx, url, false, self.prefs.notifications.media_volume));
                 }
             },
@@ -1747,7 +1847,7 @@ impl LiteCord {
                 self.api_get_once(&tag, format!("/channels/{channel}/messages/{msg}/reactions/{spec}?limit=3&type=0"));
             }
             UiAction::UseCommand(name) => {
-                if let Some(ch) = self.current_channel {
+                if let Some(ch) = self.active_chat() {
                     self.drafts.insert(ch, format!("/{name}"));
                     self.compose.focus_composer = true;
                 }
@@ -2105,8 +2205,13 @@ impl LiteCord {
         // The chat keeps Discord's corners under every UI theme.
         super::ui_theme::keep_as_is(ui);
         let Some(cm) = self.store.messages.get(&ch) else { return };
+        self.split.drawing.set(Some(channel.guild_id));
         // Last frame's toolbar position; the hovered row re-registers it below.
-        let prev_toolbar = self.hover_toolbar.take();
+        // (Not one in the chat beside this one: that's for its own list.)
+        let prev_toolbar = self.hover_toolbar.get().filter(|(m, _)| self.store.message(ch, *m).is_some());
+        if prev_toolbar.is_some() {
+            self.hover_toolbar.set(None);
+        }
         // Heights of message rows from earlier frames, so rows far outside
         // the view are skipped (just their space reserved) instead of being
         // laid out and re-parsed every frame.
@@ -2115,7 +2220,7 @@ impl LiteCord {
         let list_rect = ui.max_rect();
         // Messages you missed: the first gets the red NEW line (as does a
         // "Mark Unread" spot), and the blue bar counts them.
-        let new_since = self.new_since.filter(|n| n.channel == ch);
+        let new_since = self.new_since.get(&ch).copied();
         // Rencord's NoBlockedMessages: messages from people you've blocked
         // (and, if set, ignored) aren't shown, and don't count as missed.
         let hide = self.rencord.enabled(rencord::plugins::no_blocked_messages::ID).map(|e| e.settings.bool("alsoHideIgnored"));
@@ -2127,15 +2232,15 @@ impl LiteCord {
         // were: egui's stick-to-bottom would undo the scroll, so it's off for
         // those frames.
         let jump_pending = ui.data(|d| d.get_temp::<(Id, f64, bool)>(jump_id(ch))).is_some_and(|j| !j.2);
-        let restoring = self.scroll_restore.get().filter(|r| r.0 == ch);
-        if jump_pending && restoring.is_some() {
-            self.scroll_restore.set(None);
+        let restoring = self.scroll_restore.borrow().get(&ch).copied();
+        if jump_pending {
+            self.scroll_restore.borrow_mut().remove(&ch);
         }
         let restoring = restoring.filter(|_| !jump_pending);
         // Put back only once the live messages (not the cached copy shown
         // while connecting) include that message; until then the chat stays
         // at the bottom.
-        let restore_ready = restoring.is_some_and(|r| !cm.from_cache && cm.list.binary_search_by_key(&r.1, |m| m.id).is_ok());
+        let restore_ready = restoring.is_some_and(|r| !cm.from_cache && cm.list.binary_search_by_key(&r.0, |m| m.id).is_ok());
         // Discord's chat scrollbar: a 16 px gutter holding an 8 px rounded track
         // (faint, only over a client theme) and a thumb that shows while the
         // pointer is over the chat. The style is put back for the messages.
@@ -2324,7 +2429,7 @@ impl LiteCord {
                     if first_new == Some(m.id) {
                         line_at = Some(y + 8.0);
                     }
-                    if let Some((_, _, off, _)) = restoring.filter(|r| restore_ready && r.1 == m.id) {
+                    if let Some((_, off, _)) = restoring.filter(|r| restore_ready && r.0 == m.id) {
                         restore_to = Some(y + off);
                     }
                     let editing_this = editing.as_ref().is_some_and(|e| e.msg == m.id);
@@ -2447,21 +2552,21 @@ impl LiteCord {
                         ui.ctx().request_repaint();
                     }
                 }
-                if let Some((_, msg, off, pages)) = restoring {
+                if let Some((msg, off, pages)) = restoring {
                     if let Some(target) = restore_to {
                         log::info!("nav: {ch} back at {msg} (view top {:.0} -> {target:.0})", viewport.top());
                         ui.scroll_with_delta_animation(vec2(0.0, -(target - viewport.top())), egui::style::ScrollAnimation::none());
-                        self.scroll_restore.set(None);
+                        self.scroll_restore.borrow_mut().remove(&ch);
                         ui.ctx().request_repaint();
                     } else if !restore_ready && cm.loaded && !cm.loading && !cm.from_cache {
                         // Not loaded yet: older pages until it is (20 at most);
                         // gone (deleted) or too far back: the bottom, as usual.
                         if cm.has_more && pages < 20 && cm.list.first().is_some_and(|f| msg < f.id) {
                             actions.push(UiAction::LoadOlder(ch));
-                            self.scroll_restore.set(Some((ch, msg, off, pages + 1)));
+                            self.scroll_restore.borrow_mut().insert(ch, (msg, off, pages + 1));
                         } else {
                             log::info!("nav: {ch}: message {msg} not found ({} loaded, more {}, {pages} pages)", cm.list.len(), cm.has_more);
-                            self.scroll_restore.set(None);
+                            self.scroll_restore.borrow_mut().remove(&ch);
                         }
                     }
                 } else if !jump_pending && jump.is_none() && cm.loaded && !cm.from_cache {
@@ -2547,6 +2652,7 @@ impl LiteCord {
         if below > 100 && !going_down {
             self.jump_to_present_bar(ui, list_rect, ch);
         }
+        self.split.drawing.set(None);
     }
 
     /// Discord's "You're Viewing Older Messages" bar floating over the bottom
@@ -2876,7 +2982,7 @@ impl LiteCord {
     /// Discord's voice message card: the play button, the waveform (press or drag to seek),
     /// the time and mute, in a 48 px pill (12 px padding and gaps). The waveform grows with
     /// the message's length; while the message plays the card turns blurple.
-    fn voice_message_card(&self, ui: &mut Ui, a: &Attachment, waveform: &str, secs: f32, actions: &mut Vec<UiAction>) {
+    pub(super) fn voice_message_card(&self, ui: &mut Ui, a: &Attachment, waveform: &str, secs: f32, actions: &mut Vec<UiAction>) {
         let t = &self.theme;
         let st = self.audio.state(&a.url);
         // Started: playing, or paused partway (an ended track is back at the start).
@@ -3475,7 +3581,7 @@ impl LiteCord {
         self.revealed.contains(&key)
             || match super::SPOILERS.load(std::sync::atomic::Ordering::Relaxed) {
                 2 => true,
-                1 => self.current_guild.is_some_and(|g| self.store.has_perm(g, 1 << 13)),
+                1 => self.split.drawing.get().unwrap_or(self.current_guild).is_some_and(|g| self.store.has_perm(g, 1 << 13)),
                 _ => false,
             }
     }
@@ -3737,6 +3843,8 @@ impl LiteCord {
                         // with the role colour; the effects are for profiles).
                         let name_font = self.author_font(m, crate::style::medium(text_px()));
                         let (shown, also) = self.header_names(m);
+                        // (Room for the tag and the time after a long name.)
+                        let shown = super::elide_text_emoji(ui, &shown, &name_font, (ui.available_width() - 120.0).max(60.0)).into_owned();
                         let name = ui
                             .add(Label::new(RichText::new(shown).font(name_font).color(self.name_color(m))).sense(Sense::click()))
                             .on_hover_cursor(CursorIcon::PointingHand);
@@ -4838,7 +4946,7 @@ impl LiteCord {
         // its role colour, 16 px in; on the right "@ ON" / "@ OFF" (not for
         // your own messages) and a round ✕ in a 40 px button.
         let mut cancel_reply = false;
-        let reply_info = self.reply.as_ref().filter(|r| r.channel == ch).map(|r| {
+        let reply_info = self.reply.get(&ch).map(|r| {
             let m = self.store.message(ch, r.msg);
             let mine = m.is_some_and(|m| Some(m.author.id) == self.store.me_id());
             (r.author.clone(), m.map_or(t.header_primary, |m| self.name_color(m)), r.mention, mine)
@@ -4870,7 +4978,7 @@ impl LiteCord {
                 p.vline(mr.right(), (bar.top() + 8.0)..=(bar.bottom() - 8.0), Stroke::new(1.0_f32, t.border_subtle));
                 let tip = if mention { crate::i18n::tr("Click to disable pinging the original author.") } else { crate::i18n::tr("Click to enable pinging the original author.") };
                 if resp.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    if let Some(r) = self.reply.as_mut() {
+                    if let Some(r) = self.reply.get_mut(&ch) {
                         r.mention = !r.mention;
                     }
                 }
@@ -4883,9 +4991,16 @@ impl LiteCord {
 
         self.command_bar(ui, ch);
         self.schedule_bar(ui, ch);
+        self.voice_message_bar(ui, ch, channel);
 
         let id = egui::Id::new(("composer", ch.0));
-        if std::mem::take(&mut self.compose.focus_composer) {
+        if ui.memory(|m| m.has_focus(id)) {
+            self.split.active = self.split.shown == Some(ch);
+        }
+        // Of two chats side by side, the one used last has the lists and
+        // pickers over its box, and what's typed with nothing focused.
+        let active = self.active_chat() == Some(ch);
+        if active && std::mem::take(&mut self.compose.focus_composer) {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let focused = ui.memory(|m| m.has_focus(id));
@@ -4921,15 +5036,15 @@ impl LiteCord {
         let mut send_clicked = false;
         // (With the right-click menu open, Escape just closes the menu.)
         if focused && self.compose.text_menu.is_none() && ui.input(|i| i.key_pressed(Key::Escape)) {
-            if self.reply.is_some() {
+            if self.reply.contains_key(&ch) {
                 cancel_reply = true;
-            } else if self.new_since.is_some_and(|n| n.channel == ch) || self.unread_marker.contains_key(&ch) {
+            } else if self.new_since.contains_key(&ch) || self.unread_marker.contains_key(&ch) {
                 // Discord: Escape marks the channel read (bar and NEW line go).
                 self.mark_channel_read(ch);
             }
         }
         if cancel_reply {
-            self.reply = None;
+            self.reply.remove(&ch);
         }
 
         let mut draft = self.drafts.remove(&ch).unwrap_or_default();
@@ -4978,10 +5093,12 @@ impl LiteCord {
         // The GIF / sticker / emoji buttons (clicks there toggle the picker).
         let mut expr_buttons = Rect::NOTHING;
         let mut typed_colon: Option<usize> = None;
-        let replying = self.reply.as_ref().is_some_and(|r| r.channel == ch);
+        let replying = self.reply.contains_key(&ch);
         let mut misspelled: Vec<std::ops::Range<usize>> = Vec::new();
         let mut clicked_word: Option<std::ops::Range<usize>> = None;
         let mut apps = false;
+        let can_record = self.store.can_send_voice_messages(channel);
+        let mut record = false;
         // Discord: 56 px inside a 1 px border, 8 px corners; over a client theme
         // the gradient with its 50 % black overlay (like the user panel).
         let themed = t.layered();
@@ -5031,8 +5148,8 @@ impl LiteCord {
 
                     // Gift, GIF, sticker, emoji and Apps sit on the right: 32 px
                     // buttons 8 px apart, 12 px from the edge.
-                    let buttons = if condensed { 3.0 } else { 5.0 } + if self.prefs.chat.send_button { 1.0 } else { 0.0 };
-                    let w = (ui.available_width() - (buttons * 40.0 + 12.0)).max(60.0);
+                    let buttons = if condensed { 3.0 } else { 5.0 } + if self.prefs.chat.send_button { 1.0 } else { 0.0 } + if can_record { 1.0 } else { 0.0 };
+                    let w = (ui.available_width() - (buttons * 40.0 + 12.0)).max(40.0);
                     // Emoji show as pictures while you type, like Discord: the
                     // layouter leaves a gap for each and the images go on top.
                     // (With typing effects the letters are laid out invisible and
@@ -5215,6 +5332,11 @@ impl LiteCord {
                     let c = if b.hovered() { t.interactive_hover } else { t.interactive_normal };
                     super::compose_tools::paint_apps(ui.painter(), r.center(), c);
                     apps = b.on_hover_text(crate::i18n::tr("Apps")).clicked();
+
+                    if can_record {
+                        let (r, b) = button(ui, false);
+                        record = self.voice_message_button(ui, r, b, ch);
+                    }
                     if self.prefs.chat.send_button {
                         let (r, b) = button(ui, false);
                         // (Files on their own send too.)
@@ -5256,8 +5378,10 @@ impl LiteCord {
             ui.memory_mut(|m| m.request_focus(id));
         }
 
-        self.compose.composer_rect = Some((ch, composer_frame));
-        self.track_mention(ui.ctx(), ch, id, &draft);
+        if active {
+            self.compose.composer_rect = Some((ch, composer_frame));
+            self.track_mention(ui.ctx(), ch, id, &draft);
+        }
         if resp.changed() && !draft.trim().is_empty() {
             self.maybe_send_typing(ch);
         }
@@ -5314,12 +5438,17 @@ impl LiteCord {
         if let Some(r) = plus {
             self.toggle_plus_menu(ch, r);
         }
+        if record {
+            self.toggle_voice_message(ch);
+        }
         if gift {
             self.open_store_page(crate::features::StorePage::Nitro);
         }
         // GIF / sticker / emoji: one expression picker over the composer's
         // right edge, on that tab (again on the open tab closes it).
-        self.compose.expression_buttons = Some(expr_buttons);
+        if active {
+            self.compose.expression_buttons = Some(expr_buttons);
+        }
         let expr_anchor = composer_frame.right_top();
         for (wanted, tab) in [
             (gif_at, crate::features::ExpressionTab::Gifs),
@@ -5349,13 +5478,15 @@ impl LiteCord {
         // you type until you click it again or open another channel.
         let pressed_off = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !composer_frame.contains(p)));
         if pressed_off {
-            self.compose.blurred = Some(ch);
+            if active {
+                self.compose.blurred = Some(ch);
+            }
             ui.memory_mut(|m| {
                 if m.has_focus(id) {
                     m.surrender_focus(id);
                 }
             });
-        } else if ui.memory(|m| m.has_focus(id)) || self.compose.blurred.is_some_and(|c| c != ch) {
+        } else if ui.memory(|m| m.has_focus(id)) || active && self.compose.blurred.is_some_and(|c| c != ch) {
             self.compose.blurred = None;
         }
         // Otherwise keep the composer focused, like Discord, unless something else wants focus.
@@ -5371,7 +5502,9 @@ impl LiteCord {
             || self.emoji_picker.is_some()
             || self.compose.new_thread.is_some()
             || self.compose.too_long.is_some();
-        if nothing_focused && !overlay && self.editing.is_none() && self.context_menu.is_none() {
+        // (An edit in a chat that is covered for now doesn't hold it.)
+        let editing = self.editing.as_ref().is_some_and(|e| self.chat_open(e.channel));
+        if active && nothing_focused && !overlay && !editing && self.context_menu.is_none() {
             ui.memory_mut(|m| m.request_focus(id));
         }
 
@@ -5379,8 +5512,9 @@ impl LiteCord {
         // chat's bottom edge), names in semibold, after three bouncing dots.
         // With a "Replying to" bar (or a command / schedule bar) on the box,
         // the line moves up above that bar instead of drawing through it.
+        // (Its layer would be over a stream in Semi Fullscreen.)
         let names = self.store.typing_names(ch);
-        if !names.is_empty() {
+        if !names.is_empty() && !self.call_covered() {
             let bold = bold_font(12.0);
             let plain = crate::style::medium(12.0);
             let mut job = egui::text::LayoutJob::default();
@@ -5756,7 +5890,7 @@ impl LiteCord {
                     let default_name = self.default_thread_name(&m);
                     // The panel shows beside its channel, in search's place.
                     self.search = None;
-                    if self.current_channel != Some(c) {
+                    if !self.chat_open(c) {
                         self.select_channel(Some(c));
                     }
                     self.compose.new_thread = Some(crate::features::ThreadDraft {
@@ -5964,10 +6098,27 @@ impl LiteCord {
     }
 }
 
+/// The call area over a DM's messages: the room it was last drawn in, its
+/// height there, and the share of the room you dragged it to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CallAreaSize {
+    full: f32,
+    height: f32,
+    share: Option<f32>,
+}
+
+impl CallAreaSize {
+    /// Drawn `height` tall in `full`: another height in the same room is a drag.
+    fn after(was: Option<Self>, full: f32, height: f32) -> Self {
+        let dragged = was.is_some_and(|w| w.full == full && (w.height - height).abs() > 0.5);
+        Self { full, height, share: if dragged { Some(height / full) } else { was.and_then(|w| w.share) } }
+    }
+}
+
 /// Discord's chat blocker (web module 786051), in place of the message box:
 /// a bordered bar with an icon, a title (and a line under it) and a button
 /// on the right. True when the button is clicked.
-fn chat_blocker(ui: &mut Ui, t: &crate::style::Theme, id: &'static str, glyph: Option<&str>, title: &str, subtitle: Option<&str>, button: &str) -> bool {
+fn chat_blocker(ui: &mut Ui, t: &crate::style::Theme, id: egui::Id, glyph: Option<&str>, title: &str, subtitle: Option<&str>, button: &str) -> bool {
     let mut clicked = false;
     TopBottomPanel::bottom(id)
         .show_separator_line(false)
@@ -6082,6 +6233,30 @@ fn consume_send_enter(i: &mut egui::InputState) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_call_area_follows_the_window_and_keeps_a_dragged_share() {
+        let first = CallAreaSize::after(None, 1000.0, 680.0);
+        assert_eq!(first.share, None);
+        // A smaller window squeezes it: not something you chose.
+        let small = CallAreaSize::after(Some(first), 500.0, 320.0);
+        assert_eq!(small.share, None);
+        // Dragged to half, which another window size keeps.
+        let dragged = CallAreaSize::after(Some(small), 500.0, 250.0);
+        assert_eq!(dragged.share, Some(0.5));
+        assert_eq!(CallAreaSize::after(Some(dragged), 1000.0, 500.0).share, Some(0.5));
+    }
+
+    #[test]
+    fn a_narrow_chat_header_moves_its_buttons_into_the_menu() {
+        assert_eq!(super::header_fit(1000.0, 120.0, 5), (false, 244.0));
+        assert_eq!(super::header_fit(402.0, 100.0, 5), (true, 242.0), "the name, the menu and a slightly smaller search box");
+        for full in [162.0, 300.0, 402.0, 500.0, 583.0] {
+            let (stowed, search) = super::header_fit(full, 200.0, 5);
+            assert!(stowed && 60.0 + 40.0 + search + 20.0 <= full, "{full}: nothing overlaps");
+        }
+        assert_eq!(super::header_fit(162.0, 200.0, 5).1, 0.0, "no room for a search box");
+    }
+
     #[test]
     fn enter_confirms_an_ime_composition_instead_of_sending() {
         use eframe::egui::{Event, ImeEvent};

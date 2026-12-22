@@ -265,6 +265,48 @@ mod win {
     }
 }
 
+/// Full screen from a maximized window. winit keeps such a window's picture off
+/// the taskbar's place, full screen or not (a dead strip there), and afterwards
+/// leaves it as large as the screen, its title bar under a taskbar at the top.
+/// Un-maximizing it first instead has tiling window managers pull it back into
+/// its tile. Called once, on the window's own thread.
+#[cfg(windows)]
+pub fn full_screen_when_maximized(hwnd: isize) {
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    /// This subclass's id on the window.
+    const FULL_SCREEN: usize = 0x4C43_4653;
+    unsafe extern "system" fn hook(hwnd: HWND, msg: u32, wparam: usize, lparam: isize, _id: usize, _data: usize) -> isize {
+        // (winit takes the frame's styles off in full screen, and only then.)
+        let framed = |style: u32| style & WS_THICKFRAME != 0;
+        if msg == WM_NCCALCSIZE && wparam != 0 && IsZoomed(hwnd) != 0 && !framed(GetWindowLongW(hwnd, GWL_STYLE) as u32) {
+            // The picture takes the whole window.
+            return 0;
+        }
+        let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+        if msg == WM_STYLECHANGED && wparam as i32 == GWL_STYLE && IsZoomed(hwnd) != 0 {
+            let style = &*(lparam as *const STYLESTRUCT);
+            if !framed(style.styleOld) && framed(style.styleNew) {
+                // Back to a maximized window's place: beside the taskbar, its frame off the edges.
+                let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..std::mem::zeroed() };
+                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) != 0 {
+                    let dpi = GetDpiForWindow(hwnd);
+                    let edge = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    let RECT { left, top, right, bottom } = info.rcWork;
+                    SetWindowPos(hwnd, std::ptr::null_mut(), left - edge, top - edge, right - left + 2 * edge, bottom - top + 2 * edge, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
+        result
+    }
+    // SAFETY: LiteCord's own window, on its thread; the hook lives as long as the program.
+    unsafe { SetWindowSubclass(hwnd as HWND, Some(hook), FULL_SCREEN, 0) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::{find_marker, BLOCK};

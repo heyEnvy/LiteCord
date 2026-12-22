@@ -293,7 +293,7 @@ const COMBOS_DIM: &str = "keyboard_combos_dim";
 /// Whether a dialog other than Keyboard Combos is up. Every LiteCord dialog
 /// dims the whole window with a layer of its own, so its covering layer
 /// (as of the last frame) is enough: no list of dialogs to keep up to date.
-fn other_dialog_up(ctx: &egui::Context) -> bool {
+pub(crate) fn other_dialog_up(ctx: &egui::Context) -> bool {
     let screen = ctx.screen_rect().shrink(1.0);
     let combos_dim = egui::Id::new(COMBOS_DIM);
     ctx.memory(|m| {
@@ -563,7 +563,7 @@ impl LiteCord {
         let chat_free = chat_key
             && signed_in
             && !combos
-            && self.current_channel.is_some()
+            && self.active_chat().is_some()
             && self.switcher.is_none()
             && !self.settings_open
             && self.context_menu.is_none()
@@ -641,7 +641,7 @@ impl LiteCord {
                 Action::Deafen => self.toggle_self_deaf(),
                 Action::CloseWindow => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 Action::Page(down) => {
-                    if let Some(ch) = self.current_channel {
+                    if let Some(ch) = self.active_chat() {
                         super::chat::page_chat(ctx, ch, if down { -1.0 } else { 1.0 });
                     }
                 }

@@ -43,7 +43,7 @@ pub enum TrayAction {
 }
 
 #[cfg(windows)]
-pub use win::{ask_other_to_show, ask_others_to_quit, cloak, flash_taskbar, from_tray, has_taskbar_button, is_foreground, notify, others_running, remove, round_corners, set_badge, set_quitting, set_tray_state, taskbar_restarted, set_window_icons, refresh_icons, start, start_minimized, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
+pub use win::{ask_other_to_show, ask_others_to_quit, cloak, cursor_in_window, flash_taskbar, from_tray, has_taskbar_button, is_foreground, notify, others_running, remove, round_corners, set_badge, set_quitting, set_tray_state, taskbar_restarted, set_window_icons, refresh_icons, start, start_minimized, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
 #[cfg(target_os = "linux")]
 pub use linux::{refresh_icons, remove, start};
 
@@ -65,6 +65,10 @@ pub fn cloak(_: isize, _: bool) {}
 pub fn start_minimized(_: isize, _: bool, _: bool) {}
 #[cfg(not(windows))]
 pub fn is_foreground(_: isize) -> Option<bool> {
+    None
+}
+#[cfg(not(windows))]
+pub fn cursor_in_window(_: isize) -> Option<(i32, i32)> {
     None
 }
 #[cfg(not(windows))]
@@ -994,6 +998,15 @@ mod win {
                 return None;
             }
             Some(fg as isize == hwnd || GetAncestor(fg, GA_ROOTOWNER) as isize == hwnd)
+        }
+    }
+
+    /// The mouse in `hwnd`'s pixels, while it is over it.
+    pub fn cursor_in_window(hwnd: isize) -> Option<(i32, i32)> {
+        unsafe {
+            let (mut p, mut r) = (POINT { x: 0, y: 0 }, std::mem::zeroed());
+            let known = GetCursorPos(&mut p) != 0 && windows_sys::Win32::Graphics::Gdi::ScreenToClient(hwnd as HWND, &mut p) != 0 && GetClientRect(hwnd as HWND, &mut r) != 0;
+            (known && p.x >= 0 && p.y >= 0 && p.x < r.right && p.y < r.bottom).then_some((p.x, p.y))
         }
     }
 

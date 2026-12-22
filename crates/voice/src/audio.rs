@@ -12,6 +12,10 @@
 //!
 //! Devices open only once the call is secured. CPAL callbacks use preallocated
 //! lock-free rings; the gate, processing, codecs and channels stay on the worker thread.
+mod recorder;
+
+pub use recorder::{VoiceRecorder, VoiceRecording};
+
 use crate::Frame;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{

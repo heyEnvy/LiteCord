@@ -1239,7 +1239,7 @@ impl LiteCord {
 
     pub(super) fn app_launcher_ui(&mut self, ctx: &egui::Context) {
         let Some((ch, composer)) = self.compose.composer_rect else { return };
-        if Some(ch) != self.current_channel || self.compose.command.is_some() {
+        if Some(ch) != self.active_chat() || self.compose.command.is_some() {
             return;
         }
         let draft = self.drafts.get(&ch).cloned().unwrap_or_default();

@@ -72,7 +72,6 @@ pub enum SettingsTab {
 }
 
 pub struct ReplyTarget {
-    pub channel: Id,
     pub msg: Id,
     pub author: String,
     pub mention: bool,
@@ -128,7 +127,6 @@ pub struct NavEntry {
 /// Messages you missed in a channel: everything after `last_read`.
 #[derive(Clone, Copy, Debug)]
 pub struct NewSince {
-    pub channel: Id,
     pub last_read: Id,
     /// The bar is up. Clicking it or scrolling up to the NEW line hides it;
     /// the line itself stays until you leave the channel.
@@ -221,9 +219,9 @@ pub struct LiteCord {
     /// Servers' notification settings before changes still on their way,
     /// and how many are on their way.
     pub(crate) notify_undo: HashMap<Id, (crate::store::NotifySnapshot, u32)>,
-    /// Put a chat back where you were: (channel, message, px, older pages
+    /// Put a chat back where you were: channel → (message, px, older pages
     /// loaded looking for it).
-    pub scroll_restore: std::cell::Cell<Option<(Id, Id, f32, u8)>>,
+    pub scroll_restore: std::cell::RefCell<HashMap<Id, (Id, f32, u8)>>,
     /// Where to reopen after a restart: (server, channel), used once the
     /// servers are known.
     pub restore_nav: Option<(Option<Id>, Option<Id>)>,
@@ -233,7 +231,8 @@ pub struct LiteCord {
     pub zoom_unsaved: Option<Instant>,
 
     pub drafts: HashMap<Id, String>,
-    pub reply: Option<ReplyTarget>,
+    /// The message each chat is replying to, by channel.
+    pub reply: HashMap<Id, ReplyTarget>,
     pub last_typing_sent: Option<(Id, Instant)>,
     pub editing: Option<EditState>,
     pub context_menu: Option<ContextMenu>,
@@ -265,11 +264,12 @@ pub struct LiteCord {
     pub emoji_picker: Option<crate::features::EmojiPicker>,
     pub forward: Option<crate::features::ForwardState>,
     pub uploads: HashMap<Id, Vec<crate::features::PendingUpload>>,
+    pub voice_messages: crate::ui::voice_messages::VoiceMessages,
     /// "Mark Unread": channel → first unread message (draws the NEW line).
     pub unread_marker: HashMap<Id, Id>,
-    /// Messages you missed in the open channel (Discord's blue "N new
-    /// messages since …" bar and red NEW line).
-    pub new_since: Option<NewSince>,
+    /// Messages you missed in the open chats, by channel (Discord's blue "N
+    /// new messages since …" bar and red NEW line).
+    pub new_since: HashMap<Id, NewSince>,
     /// A jump waiting for older messages to load: (channel, message, pages tried).
     pub pending_jump: Option<(Id, Id, u8)>,
     pub profile: Option<crate::features::ProfilePopout>,
@@ -390,6 +390,8 @@ pub struct LiteCord {
     pub threads_popout: Option<(Id, Pos2, u64)>,
     /// A thread open beside its channel ("Open threads in split view").
     pub thread_panel: Option<Id>,
+    /// The chat beside the open one ("Open in Split View").
+    pub split: crate::ui::split::SplitView,
     /// Each channel's older threads for the Threads popout, this session.
     pub older_threads: HashMap<Id, crate::features::OlderThreads>,
     /// The forum channel that's open: its posts, filters and New Post form.
@@ -827,7 +829,7 @@ impl LiteCord {
             nav_dirty: Default::default(),
             zoom_unsaved: None,
             drafts: nav.as_ref().map(|n| n.drafts.iter().cloned().collect()).unwrap_or_default(),
-            reply: None,
+            reply: HashMap::new(),
             last_typing_sent: None,
             editing: None,
             context_menu: None,
@@ -847,8 +849,9 @@ impl LiteCord {
             emoji_picker: None,
             forward: None,
             uploads: HashMap::new(),
+            voice_messages: Default::default(),
             unread_marker: HashMap::new(),
-            new_since: None,
+            new_since: HashMap::new(),
             pending_jump: None,
             profile: None,
             full_profile: None,
@@ -908,6 +911,7 @@ impl LiteCord {
             dev_wave: None,
             threads_popout: None,
             thread_panel: None,
+            split: crate::ui::split::SplitView { chat: nav.as_ref().and_then(|n| n.split), ..Default::default() },
             older_threads: Default::default(),
             forum: Default::default(),
             markup_semibold: Default::default(),
@@ -1192,6 +1196,7 @@ impl LiteCord {
         // message, and a poll, thread draft, favourite GIFs or emoji uses
         // waiting for Discord would be sent as the next account.
         self.uploads.clear();
+        self.voice_messages = Default::default();
         self.compose = Default::default();
         self.ctx.forget_all_images();
         crate::diagnostics::release_unused_memory();
@@ -1244,6 +1249,7 @@ impl LiteCord {
         self.fold_save_at = None;
         self.restore_nav = nav.as_ref().map(|n| (n.guild, n.channel));
         self.tabs = nav.as_ref().map(|n| n.tabs.clone()).unwrap_or_default();
+        self.split = crate::ui::split::SplitView { chat: nav.as_ref().and_then(|n| n.split), ..Default::default() };
         self.drafts = nav.as_ref().map(|n| n.drafts.iter().cloned().collect()).unwrap_or_default();
     }
 
@@ -1577,7 +1583,7 @@ impl LiteCord {
         self.share_picker = None;
         self.channel_drag = None;
         self.member_drag = None;
-        self.new_since = None;
+        self.new_since.clear();
         self.pending_jump = None;
         self.pending_dm = None;
         self.pending_dm_call = None;
@@ -1718,7 +1724,7 @@ impl LiteCord {
         self.channel_scroll.clear();
         self.channel_scroll_restored.clear();
         self.drafts.clear();
-        self.reply = None;
+        self.reply.clear();
         self.editing = None;
         self.context_menu = None;
         // Friend changes and poll votes waiting for the ended session's
@@ -1865,6 +1871,7 @@ impl LiteCord {
             }
             Event::StatusSaved { error } => self.status_saved(error),
             Event::GuildSettingsSaved { guild, error } => self.notify_saved(guild, error),
+            Event::VoiceMessageBack(msg) => self.voice_message_back(*msg),
             Event::SendFailed { channel, nonce, error } => {
                 log::warn!("send: message to {channel} failed: {error}");
                 if let Some(cm) = self.store.messages.get_mut(&channel) {
@@ -2232,6 +2239,7 @@ impl LiteCord {
                     // New session after a reconnect: subscriptions are gone.
                     self.subscribe_members(c);
                 }
+                self.subscribe_split();
                 // (So is the one for the server of the call you're in.)
                 if let Some(guild) = self.voice.as_ref().and_then(|v| v.guild) {
                     self.backend.send(Command::SubscribeGuild(guild));
@@ -2518,8 +2526,8 @@ impl LiteCord {
             None => return,
         };
         if action == DeleteAction::Remove {
-            // In the open chat it fades out where it was (Phoenix).
-            if self.screen == Screen::Main && self.current_channel == Some(channel) && crate::ui::message_motion::live() {
+            // In an open chat it fades out where it was (Phoenix).
+            if self.screen == Screen::Main && self.chat_open(channel) && crate::ui::message_motion::live() {
                 if let Some(m) = self.store.message(channel, id).cloned() {
                     let now = self.ctx.input(|i| i.time);
                     self.message_motion.get_mut().deleted(m, now);
@@ -2586,6 +2594,7 @@ impl LiteCord {
             collapsed: self.collapsed.iter().copied().collect(),
             channel_scroll: self.channel_scroll.iter().map(|(&g, &y)| (g, y)).collect(),
             tabs: self.tabs.iter().copied().take(24).collect(),
+            split: self.split.chat,
             drafts: self.drafts.iter().filter(|(_, s)| !s.trim().is_empty() && s.len() <= 2000).take(32).map(|(&c, s)| (c, s.clone())).collect(),
         };
         crate::features::save_nav(crate::features::nav_file(self.account).as_deref(), &nav);
@@ -2611,24 +2620,23 @@ impl LiteCord {
         if self.current_channel != channel {
             // (Switching channels is using Discord, for being away.)
             crate::presence::active();
-            // Back where you were in that chat, if you'd scrolled up in it.
-            self.scroll_restore.set(channel.and_then(|c| self.scroll_marks.borrow().get(&c).map(|&(m, o)| (c, m, o, 0))));
-            if let Some((c, m, o, _)) = self.scroll_restore.get() {
-                log::info!("nav: putting {c} back at message {m} (+{o:.0} px)");
-            }
             self.nav_dirty.set(Some(Instant::now()));
-            // Opening a channel with unread messages shows what you missed.
-            self.new_since = channel.and_then(|c| self.unread_snapshot(c));
-            self.reply = None;
-            self.editing = None;
+            // (What split view has beside it stays as it is, but typing goes
+            // to the chat you open.)
+            let split = self.split.chat;
+            if let Some(c) = self.split.shown {
+                self.ctx.memory_mut(|m| m.surrender_focus(egui::Id::new(("composer", c.0))));
+            }
+            if self.thread_panel.is_some_and(|t| split.is_none() || self.store.channels.get(&t).and_then(|c| c.parent_id) != split) {
+                self.set_thread(None);
+            }
+            self.leave_chat();
+            if let Some(c) = channel {
+                self.chat_shown(c);
+            }
             self.context_menu = None;
             self.emoji_picker = None;
             self.profile = None;
-            self.thread_panel = None;
-            // Leaving a channel clears its "Mark Unread" line.
-            if let Some(old) = self.current_channel {
-                self.unread_marker.remove(&old);
-            }
             // Discord web asks how many are interested in a server's events
             // on opening one of its channels (each at most every half hour);
             // a hidden channel (ShowHiddenChannels) is one it can't open.
@@ -2637,6 +2645,7 @@ impl LiteCord {
             }
         }
         self.current_channel = channel;
+        self.split.active = false;
         if let Some(c) = channel {
             // Remembered as this server's (or Home's / Favourites') last channel
             // only if it's one of its own.
@@ -2649,6 +2658,39 @@ impl LiteCord {
             self.pins = None;
             self.subscribe_members(c);
         }
+    }
+
+    /// `c`'s chat comes on screen: back where you were in it, if you'd
+    /// scrolled up, and with unread messages, what you missed.
+    pub(crate) fn chat_shown(&mut self, c: Id) {
+        if let Some(&(m, o)) = self.scroll_marks.borrow().get(&c) {
+            self.scroll_restore.borrow_mut().insert(c, (m, o, 0));
+            log::info!("nav: putting {c} back at message {m} (+{o:.0} px)");
+        }
+        if let Some(n) = self.unread_snapshot(c) {
+            self.new_since.insert(c, n);
+        }
+    }
+
+    /// The left side's chat closes: another opens, or a page (Friends, Nitro…).
+    pub(crate) fn leave_chat(&mut self) {
+        if let Some(old) = self.current_channel.take() {
+            self.chat_closed(old);
+        }
+    }
+
+    /// `c`'s chat was closed: its NEW and "Mark Unread" lines go, a reply and an
+    /// edit open in it. Not while either side still has it, also one that is
+    /// covered or has no room for now.
+    pub(crate) fn chat_closed(&mut self, c: Id) {
+        if [self.current_channel, self.split.chat, self.thread_panel].contains(&Some(c)) {
+            return;
+        }
+        self.reply.remove(&c);
+        self.editing.take_if(|e| e.channel == c);
+        self.scroll_restore.borrow_mut().remove(&c);
+        self.new_since.remove(&c);
+        self.unread_marker.remove(&c);
     }
 
     /// Remove a deleted or left channel from local state and navigate away if
@@ -2666,12 +2708,8 @@ impl LiteCord {
         self.request_previews.remove(&id);
         self.last_channel.retain(|_, ch| *ch != id);
         self.scroll_marks.borrow_mut().remove(&id);
-        if self.scroll_restore.get().is_some_and(|(ch, ..)| ch == id) {
-            self.scroll_restore.set(None);
-        }
-        if self.reply.as_ref().is_some_and(|r| r.channel == id) {
-            self.reply = None;
-        }
+        self.scroll_restore.borrow_mut().remove(&id);
+        self.reply.remove(&id);
         if self.editing.as_ref().is_some_and(|e| e.channel == id) {
             self.editing = None;
         }
@@ -2693,8 +2731,12 @@ impl LiteCord {
         if self.pins.as_ref().is_some_and(|p| p.0 == id) {
             self.pins = None;
         }
-        if self.new_since.is_some_and(|n| n.channel == id) {
-            self.new_since = None;
+        self.new_since.remove(&id);
+        if self.split.chat == Some(id) {
+            self.set_split(None);
+        }
+        if self.thread_panel == Some(id) {
+            self.set_thread(None);
         }
         if self.ring_when_connected == Some(id) {
             self.ring_when_connected = None;
@@ -3600,28 +3642,30 @@ impl LiteCord {
     /// Where you'd read up to in `ch`, if it has unread messages.
     fn unread_snapshot(&self, ch: Id) -> Option<NewSince> {
         let last_read = self.store.read_states.get(&ch)?.last_read?;
-        self.store.is_unread(ch).then_some(NewSince { channel: ch, last_read, bar: true })
+        self.store.is_unread(ch).then_some(NewSince { last_read, bar: true })
     }
 
-    /// Messages arriving in the open channel while LiteCord isn't focused:
+    /// Messages arriving in an open chat while LiteCord isn't focused:
     /// remember where you'd read up to, so the new-messages bar and the NEW
     /// line are there when you come back.
     fn track_missed(&mut self, ctx: &egui::Context) {
-        let Some(ch) = self.current_channel else { return };
-        if self.screen != Screen::Main || ctx.input(|i| i.focused) || self.new_since.is_some_and(|n| n.channel == ch && n.bar) {
+        if self.screen != Screen::Main || ctx.input(|i| i.focused) {
             return;
         }
-        if let Some(n) = self.unread_snapshot(ch) {
-            self.new_since = Some(n);
+        for ch in self.split.on_screen(self.current_channel) {
+            if self.new_since.get(&ch).is_some_and(|n| n.bar) {
+                continue;
+            }
+            if let Some(n) = self.unread_snapshot(ch) {
+                self.new_since.insert(ch, n);
+            }
         }
     }
 
     /// The bar's "Mark As Read" (and Escape): read up to the newest message.
     pub fn mark_channel_read(&mut self, ch: Id) {
         self.unread_marker.remove(&ch);
-        if self.new_since.is_some_and(|n| n.channel == ch) {
-            self.new_since = None;
-        }
+        self.new_since.remove(&ch);
         // (Never for a hidden channel ShowHiddenChannels lists: not yours to read.)
         if self.store.channels.get(&ch).is_some_and(|c| self.store.is_hidden(c)) {
             return;
@@ -3633,13 +3677,13 @@ impl LiteCord {
     }
 
     /// Mark the open channel read (and tell Discord), like the official client
-    /// does while you're looking at it, and a thread open beside it the same
+    /// does while you're looking at it, and a chat open beside it the same
     /// way. Throttled; skipped after "Mark Unread".
     fn auto_ack(&mut self, ctx: &egui::Context) {
         if self.screen != Screen::Main || !ctx.input(|i| i.focused) {
             return;
         }
-        for ch in [self.current_channel, self.split_thread()].into_iter().flatten() {
+        for ch in self.split.on_screen(self.current_channel) {
             self.auto_ack_one(ctx, ch);
         }
     }
@@ -3791,18 +3835,22 @@ impl LiteCord {
     /// when None. `used`: the emoji it counts as using (when None, the ones
     /// in it).
     pub fn send_prepared(&mut self, channel: Id, content: String, uploads: Option<Vec<discord::model::Upload>>, used: Option<Vec<String>>) {
-        let Some(me) = self.store.me.clone() else { return };
+        self.send_out(channel, content, uploads, used, None);
+    }
+
+    /// [`Self::send_prepared`], or a voice message (`voice`, its recording in `uploads`).
+    /// False when it wasn't sent.
+    pub fn send_out(&mut self, channel: Id, content: String, uploads: Option<Vec<discord::model::Upload>>, used: Option<Vec<String>>, voice: Option<discord::model::VoiceClip>) -> bool {
+        let Some(me) = self.store.me.clone() else { return false };
         // Talking in a channel catches you up (no more bar or NEW line).
-        if self.new_since.is_some_and(|n| n.channel == channel) {
-            self.new_since = None;
-        }
+        self.new_since.remove(&channel);
         self.scroll_to_present(channel);
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & 0xFFF;
         let nonce = Id(Id::from_timestamp_ms(now_ms()).0 | n);
         let guild_id = self.store.channels.get(&channel).and_then(|c| c.guild_id);
 
-        let reply = self.reply.take().filter(|r| r.channel == channel);
+        let reply = self.reply.remove(&channel);
         let mut out = OutgoingMessage {
             channel_id: channel,
             content,
@@ -3819,7 +3867,13 @@ impl LiteCord {
 
         if !self.rencord.before_send(&mut out) {
             self.toast(crate::i18n::tr("A LiteMods plugin blocked this message."), false);
-            return;
+            return false;
+        }
+        if voice.is_some() {
+            // Discord takes no text with one, whatever a plugin made of the empty text.
+            out.content.clear();
+            out.flags |= Message::VOICE_MESSAGE;
+            out.voice = voice;
         }
         out.uploads = match uploads {
             Some(files) => files,
@@ -3832,7 +3886,7 @@ impl LiteCord {
                 .collect(),
         };
         if out.content.trim().is_empty() && out.uploads.is_empty() {
-            return;
+            return false;
         }
         let uploading = out.uploads.len();
 
@@ -3861,6 +3915,7 @@ impl LiteCord {
         // (Counts towards Frequently Used, as Discord counts emoji you send.)
         self.track_emoji(used.unwrap_or_else(|| crate::ui::emoji_frecency::keys_in_text(&out.content)), false);
         self.backend.send(Command::Send(out));
+        true
     }
 
     pub fn maybe_send_typing(&mut self, channel: Id) {
@@ -3884,7 +3939,7 @@ impl LiteCord {
         let author_id = m.author.id;
         let author = self.store.nick_in(None, Some(channel), author_id).unwrap_or_else(|| m.display_name().to_string());
         let mention = !mine && self.rencord.reply_mention(channel, author_id);
-        self.reply = Some(ReplyTarget { channel, msg, author, mention });
+        self.reply.insert(channel, ReplyTarget { msg, author, mention });
         self.ctx.memory_mut(|mem| mem.request_focus(egui::Id::new(("composer", channel.0))));
     }
 
@@ -4261,7 +4316,7 @@ impl LiteCord {
         if muted || blocked || self.store.my_status == "dnd" {
             return;
         }
-        let reading = self.screen == Screen::Main && self.current_channel == Some(channel) && self.ctx.input(|i| i.focused);
+        let reading = self.screen == Screen::Main && self.chat_open(channel) && self.ctx.input(|i| i.focused);
         let sound = if reading { self.prefs.notifications.sound_current_channel } else { self.prefs.notifications.sound_message };
         if sound && self.prefs.sounds_allowed() {
             self.audio.cue(crate::audio::Cue::Message, self.cue_volume());
@@ -4357,7 +4412,7 @@ impl LiteCord {
         }
         let call = self.voice.as_ref().filter(|v| v.connected).map(|_| {
             let (server_muted, server_deafened) = self.server_muted_me();
-            crate::tray::CallState { muted: self.self_mute || self.self_deaf, deafened: self.self_deaf, server_muted, server_deafened }
+            crate::tray::CallState { muted: self.call_muted(), deafened: self.self_deaf, server_muted, server_deafened }
         });
         let speaking = call.is_some() && self.store.me_id().is_some_and(|me| self.is_speaking(me));
         let state = crate::tray::TrayState { call, speaking, unread: self.anything_unread };
@@ -5009,18 +5064,18 @@ impl LiteCord {
             self.prefs.chat.skin_tone = tone;
             crate::features::save_prefs(self.config_dir.as_deref(), &self.prefs);
         }
-        if self.video_player.is_some() && self.video_channel != self.current_channel {
+        if self.video_player.is_some() && self.video_channel != self.current_channel && !self.video_channel.is_some_and(|c| self.chat_open(c)) {
             self.video_player = None;
         }
         if let Some(p) = &mut self.video_player {
             p.pump(ctx, &mut self.audio);
         }
         use crate::embed_view::{EmbedView, KEEP_WARM};
-        let here = self.current_channel;
+        let here = [self.current_channel, self.split.shown];
         // Leaving the channel stops the player. Its webview is kept (hidden)
         // for the next play, since building one is what makes a player slow
         // to start, but not for long: it holds memory.
-        if let Some(v) = self.embed_view.as_mut().filter(|v| v.playing.is_some_and(|(_, c)| Some(c) != here)) {
+        if let Some(v) = self.embed_view.as_mut().filter(|v| v.playing.is_some_and(|(_, c)| !here.contains(&Some(c)))) {
             v.stop();
         }
         match self.embed_view.as_ref().and_then(|v| v.idle()) {
@@ -5028,7 +5083,7 @@ impl LiteCord {
             Some(idle) => ctx.request_repaint_after(KEEP_WARM - idle),
             None => {}
         }
-        if self.embed_request.as_ref().is_some_and(|r| Some(r.channel) != here || r.at.elapsed() > Duration::from_secs(3)) {
+        if self.embed_request.as_ref().is_some_and(|r| !here.contains(&Some(r.channel)) || r.at.elapsed() > Duration::from_secs(3)) {
             self.embed_request = None;
         }
         let pass = ctx.cumulative_pass_nr();
@@ -5164,6 +5219,8 @@ impl eframe::App for LiteCord {
                 }
                 if let RawWindowHandle::Win32(w) = h.as_raw() {
                     self.hwnd = w.hwnd.get();
+                    #[cfg(windows)]
+                    crate::window_frame::full_screen_when_maximized(self.hwnd);
                     self.backdrop_handle = self.hwnd;
                     crate::tray::round_corners(w.hwnd.get());
                     crate::tray::set_window_icons(w.hwnd.get());
@@ -5282,6 +5339,8 @@ impl eframe::App for LiteCord {
         }
         self.autoscroll.before_ui(ctx);
         self.store.frame = ctx.cumulative_pass_nr() + 1;
+        crate::ui::close_left_overflow_menu(ctx);
+        self.note_escape(ctx);
         self.title_bar(ctx);
         match self.screen {
             Screen::Login => self.login_ui(ctx),
@@ -5298,6 +5357,7 @@ impl eframe::App for LiteCord {
         self.refresh_changed_members();
         self.send_wanted_profiles();
         self.listen_along_tick();
+        self.voice_messages_tick();
         self.voice_tick();
         self.last_call_tick();
         self.camera_tick();

@@ -53,9 +53,9 @@ impl Pop {
 
 #[derive(Default)]
 pub struct MessageMotion {
-    /// The open chat's newest message when its list was last laid out:
-    /// (channel, message, pass).
-    seen: Option<(Id, Id, u64)>,
+    /// The open chats' newest messages when their lists were last laid out:
+    /// channel → (message, pass).
+    seen: HashMap<Id, (Id, u64)>,
     /// Messages that turned up while their chat was on screen, by row key:
     /// when, and their full height once laid out.
     born: HashMap<u64, (f64, f32)>,
@@ -104,8 +104,8 @@ impl MessageMotion {
     /// it is.
     pub fn note_list(&mut self, ch: Id, list: &[Message], ready: bool, pass: u64, now: f64) {
         let newest = list.last().map(|m| m.id);
-        if let Some((was_ch, was_newest, was_pass)) = self.seen {
-            if was_ch == ch && pass <= was_pass + 1 && ready && live() {
+        if let Some(&(was_newest, was_pass)) = self.seen.get(&ch) {
+            if pass <= was_pass + 1 && ready && live() {
                 let new = list.iter().rev().take_while(|m| m.id > was_newest).count();
                 if new <= MOST_AT_ONCE {
                     for m in &list[list.len() - new..] {
@@ -114,7 +114,8 @@ impl MessageMotion {
                 }
             }
         }
-        self.seen = newest.map(|n| (ch, n, pass));
+        self.seen.retain(|c, (_, p)| *c != ch && *p + 1 >= pass);
+        self.seen.extend(newest.map(|n| (ch, (n, pass))));
         self.born.retain(|_, (at, _)| now - *at < LONGEST);
         self.gone.retain(|(_, at)| now - *at < LONGEST);
         self.reaction_born.retain(|_, at| now - *at < LONGEST);

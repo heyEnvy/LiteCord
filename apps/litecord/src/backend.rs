@@ -248,6 +248,9 @@ pub enum Event {
     LoginRefused,
     Messages { channel: Id, before: Option<Id>, result: Result<Vec<Message>, String> },
     SendFailed { channel: Id, nonce: String, error: String },
+    /// A voice message that wasn't sent: its recording, to try again with (`SendFailed`
+    /// follows).
+    VoiceMessageBack(Box<OutgoingMessage>),
     /// Discord wants a captcha solved before it takes this friend request.
     FriendCaptcha { user: Id, challenge: crate::captcha_view::Challenge, stranger: bool },
     /// Discord wants a captcha solved before it takes this friend request by username.
@@ -682,6 +685,9 @@ async fn send_queue(mut rx: UnboundedReceiver<SendJob>) {
 async fn send_message(http: &Http, msg: OutgoingMessage, em: &Emitter) {
     let Err(e) = http.send_message(&msg).await else { return };
     let error = format!("{e:#}");
+    if msg.voice.is_some() {
+        em.emit(Event::VoiceMessageBack(Box::new(msg.clone())));
+    }
     // Once per message, and not for uploads, whose files would have to be sent again.
     match crate::captcha_view::Challenge::from_error(&error) {
         Some(challenge) if msg.captcha.is_none() && msg.uploads.is_empty() => em.emit(Event::SendCaptcha { msg: Box::new(msg), challenge }),
