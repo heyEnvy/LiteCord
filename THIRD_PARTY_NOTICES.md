@@ -277,3 +277,9 @@ is granted here:
 LiteCord's own logo (`apps/litecord/assets/litecord.*`, `icon-256.png`) is under LiteCord's
 licence. Emoji images and Discord's notification sounds are not in the repository: they are
 loaded from jsDelivr and discord.com when needed.
+
+## Music in the ad videos
+
+The videos in `docs/ad` use "Nowhere Land" by Kevin MacLeod (https://incompetech.com), licensed under
+Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). The music was edited to
+fit the videos. The videos are not part of the program or its installers.

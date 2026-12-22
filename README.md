@@ -22,7 +22,10 @@ No Electron and no browser engine: one small program that looks and feels like D
 <a href="#build-from-source">Build</a> ·
 <a href="#faq">FAQ</a>
 
-<img src="docs/screenshots/chat.png" width="900" alt="LiteCord showing a server's chat, channel list and member list">
+<a href="docs/ad/litecord-ad.mp4"><img src="docs/ad/litecord-ad-preview.webp" width="900" alt="Preview of the LiteCord ad: the window in 3D, the see-through look and the built-in mods"></a>
+
+<b><a href="docs/ad/litecord-ad.mp4">▶ Watch the 30-second ad with sound</a></b> · <a href="docs/ad/litecord-ad-vertical.mp4">Vertical version</a><br>
+<sub>Music: <a href="https://incompetech.com">"Nowhere Land" by Kevin MacLeod</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, edited to fit the video.</sub>
 
 </div>
 
@@ -49,6 +52,8 @@ Memory grows while you are in a call or a busy server. To watch what LiteCord us
 **Settings → LiteCord → Process Viewer**.
 
 ## Screenshots
+
+<img src="docs/screenshots/chat.png" width="900" alt="LiteCord showing a server's chat, channel list and member list">
 
 <table>
   <tr>
