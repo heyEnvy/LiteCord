@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1222">
+  <title>LiteCord — A lightweight Discord client</title>
+  <meta name="description" content="Chat, join voice calls, and customize Discord with LiteCord, a lightweight native desktop client built in Rust. Download for Windows, macOS, or Linux.">
+  <link rel="icon" href="site/icon.svg">
+  <link rel="stylesheet" href="site/style.css">
+  <script defer src="site/page.js"></script>
+</head>
+<body id="top">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7A11.55 11.55 0 0 0 8.35 23.2c.58.1.8-.25.8-.56v-2.15c-3.23.7-3.9-1.37-3.9-1.37-.52-1.34-1.3-1.7-1.3-1.7-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.2 1.77 1.2 1.04 1.77 2.71 1.26 3.38.96.1-.75.4-1.25.73-1.54-2.55-.3-5.24-1.28-5.24-5.7 0-1.26.45-2.3 1.2-3.11-.12-.3-.52-1.48.12-3.08 0 0 .98-.31 3.18 1.18a11.2 11.2 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.64 1.6.24 2.78.12 3.08.75.81 1.2 1.85 1.2 3.11 0 4.43-2.7 5.4-5.27 5.68.42.36.79 1.07.79 2.16v3.17c0 .31.21.67.8.56A11.55 11.55 0 0 0 12 .7Z"/></symbol>
+  </svg>
+  <main>
+  <div class="opening">
+    <header class="wrap">
+      <a href="#top" class="brand"><img src="site/litecord.svg" alt="LiteCord"></a>
+      <a class="github" href="https://github.com/heyEnvy/LiteCord"><svg><use href="#github"/></svg>GitHub<svg><use href="#arrow"/></svg></a>
+      <button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="nav"><span></span><span></span></button>
+      <nav aria-label="Main" id="nav">
+        <a href="#features">Features</a>
+        <a href="#download">Download</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+    </header>
+    <section class="hero wrap" aria-label="LiteCord overview">
+      <div class="intro">
+        <h1>Discord,<br>but lighter.</h1>
+        <p>LiteCord is a native Discord client built in Rust. Chat, join voice calls, and use built-in mods while leaving more memory for your games.</p>
+        <div class="actions">
+          <a class="primary" href="#download"><svg><use href="#down"/></svg>Download</a>
+          <a class="trailer" href="ad/litecord-ad.mp4" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5.5 4.85c0-1.76 1.55-2.61 3.01-1.78L20.26 10.2c1.42.88 1.42 2.72 0 3.6L8.51 20.93c-1.46.83-3.01-.02-3.01-1.78z"/></svg>Watch trailer
+          </a>
+        </div>
+      </div>
+      <div class="demo">
+        <div class="scene">
+          <div class="rig">
+            <div class="screen">
+              <img src="site/chat.webp" width="1242" height="772" fetchpriority="high" alt="LiteCord with the Commit Club server, text and voice channels, chat, and member list">
+              <img class="glass" src="site/glass.webp" width="1242" height="772" alt="">
+            </div>
+            <div class="player" aria-hidden="true"><img src="site/player.webp" width="348" height="106" alt=""></div>
+            <div class="reactions" aria-hidden="true"><img src="site/reactions.svg" alt=""></div>
+          </div>
+        </div>
+        <div class="controls">
+          <div class="mode" role="group" aria-label="Preview appearance">
+            <button type="button" aria-pressed="true" data-look="classic">Classic</button>
+            <button type="button" aria-pressed="false" data-look="transparent">Transparent</button>
+          </div>
+          <button type="button" class="expand" aria-label="Enlarge app preview" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+    <a class="explore" href="#features" aria-label="Explore features"><svg viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
+  </div>
+
+  <section class="features wrap" id="features" aria-labelledby="features-title">
+    <div class="feature-copy">
+      <h2 id="features-title">Inside LiteCord</h2>
+      <div class="feature">
+        <h3><button aria-expanded="true" aria-controls="native" data-shot="process-viewer">
+          <svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Native performance
+        </button></h3>
+        <div id="native"><p>LiteCord draws the interface directly with Rust and OpenGL. Check memory and CPU use in the built-in Process Viewer, even while you’re in a call.</p></div>
+      </div>
+      <div class="feature">
+        <h3><button aria-expanded="false" aria-controls="layouts" data-shot="layout-row">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M10 9v11"/></svg>Custom layouts
+        </button></h3>
+        <div id="layouts"><p>Move your server list to the top, put channels on the right, or keep a DM open beside a server chat with split view. Switch to Transparent to see your wallpaper behind it all.</p></div>
+      </div>
+      <div class="feature">
+        <h3><button aria-expanded="false" aria-controls="mods" data-shot="plugins">
+          <svg viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Built-in LiteMods
+        </button></h3>
+        <div id="mods"><p>Turn on individual plugins in Settings. Open a message in Google Translate, organize server folders, or control Spotify Premium right above your username.</p></div>
+      </div>
+    </div>
+    <div class="showcase">
+      <div class="panel current" data-image="process-viewer"><img src="screenshots/process-viewer.png" loading="lazy" alt="LiteCord’s Process Viewer showing memory and CPU graphs"><img class="detail" src="site/performance.png" alt=""></div>
+      <div class="panel" data-image="layout-row"><img src="screenshots/layout-row.png" loading="lazy" alt="Server icons in a row across the top of a transparent window"><img class="detail" src="site/layout.png" alt=""></div>
+      <div class="panel" data-image="plugins"><img src="screenshots/plugins.png" loading="lazy" alt="LiteMods settings with switches for individual plugins"><img class="detail" src="site/plugins.png" alt=""></div>
+      <button class="zoom" aria-label="Enlarge feature preview" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></button>
+    </div>
+  </section>
+
+  <section id="download" aria-labelledby="download-title">
+    <div class="wrap">
+      <h2 id="download-title">Download LiteCord</h2>
+      <p>Choose your desktop. The installer gets the latest stable build when you run it online.</p>
+      <div class="platforms">
+        <a href="https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup.exe" aria-label="Download LiteCord for Windows">
+          <svg viewBox="0 0 24 24"><path d="M2 2h9.4v9.4H2zm10.6 0H22v9.4h-9.4zM2 12.6h9.4V22H2zm10.6 0H22V22h-9.4z"/></svg>
+          <span>Windows<small>Windows 10 and 11</small></span><svg><use href="#down"/></svg>
+        </a>
+        <a href="https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-macOS.dmg" aria-label="Download LiteCord for macOS">
+          <svg viewBox="0 0 24 24"><path d="M17.08 12.46c-.02-2.74 2.24-4.07 2.34-4.14a5.04 5.04 0 0 0-3.97-2.15c-1.68-.17-3.29.99-4.14.99-.85 0-2.17-.97-3.55-.94-1.81.03-3.5 1.07-4.44 2.71-1.91 3.29-.49 8.16 1.34 10.84.91 1.3 1.98 2.76 3.38 2.7 1.36-.05 1.87-.87 3.52-.87 1.62 0 2.09.87 3.52.84 1.46-.02 2.38-1.31 3.26-2.64a10.65 10.65 0 0 0 1.5-3.04c-.03-.01-2.73-1.05-2.76-4.3ZM14.58 4.4A4.81 4.81 0 0 0 15.71.94a4.98 4.98 0 0 0-3.24 1.64 4.54 4.54 0 0 0-1.16 3.35 4.14 4.14 0 0 0 3.27-1.53Z"/></svg>
+          <span>macOS<small>Apple silicon and Intel</small></span><svg><use href="#down"/></svg>
+        </a>
+        <a href="https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-Linux.run" aria-label="Download LiteCord for Linux">
+          <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M11.8.9c-3.8 0-4.2 3.6-4.1 6.1.1 2.7-1.9 4.1-3.1 6.7-.7 1.5-1 2.6-.7 3.6-1.6.5-1.2 1.4-1.6 2.6-.4 1.3 1.2 1.4 2.9 1.8 2.1.5 3.3 2 5 .4 1.4-.2 2.1-.3 3.8 0 1.6 1.8 3.8.1 5.2-.5 2.4-1 3.5-1.4 2.3-2.7-.6-.7-.5-2.1-1.3-2.4.4-2.7-1.7-5-2.9-6.7-1-1.5-1-2.7-1-4.2 0-3-1.8-4.7-4.5-4.7ZM9 6.4c0-1.9 2.1-1.8 2.1.3l-.5.3c0-1.4-1-1.5-.9.2C9.4 7.3 9 7 9 6.4Zm3.1.3c-.1-2.6 2.9-2.4 2.6-.1 0 .5-.4.8-.7.8.2-1.6-1.2-1.8-1.3-.4ZM9.1 8.6q2.2-2.1 5 0-2.4 2.5-5 0Zm.1 1c2.4 1.9 2.3 1.8 5-.1.4 2.8 3.1 4.3 2.6 6.5-1.4.6-1 2.7-2.2 3.2-1.6 1-3.6 1-5.1.1-1.3-1.3-1.3-2.8-2.7-3.3-.3-1.2 2-3.8 2.4-6.4Z"/></svg>
+          <span>Linux<small>64-bit x86</small></span><svg><use href="#down"/></svg>
+        </a>
+      </div>
+      <p class="notice">LiteCord is unofficial. Using a third-party client violates Discord’s rules and could put your account at risk.</p>
+      <a class="guide" href="https://github.com/heyEnvy/LiteCord#download">Installation guide <svg><use href="#arrow"/></svg></a>
+    </div>
+  </section>
+
+  <section class="faq wrap" id="faq" aria-labelledby="faq-title">
+    <h2 id="faq-title">FAQ</h2>
+    <div>
+      <details><summary>Do I need a new account?<svg><use href="#plus"/></svg></summary>
+        <p>Sign in on Discord’s login page with your existing account. Your servers, friends, and DMs are already there. LiteCord is independent of Discord and isn’t endorsed by it.</p>
+      </details>
+      <details><summary>Do I need to download every update?<svg><use href="#plus"/></svg></summary>
+        <p>No. Keep automatic updates enabled in Settings → About and LiteCord will update itself. You can also keep the installer and run it again to get the latest stable version.</p>
+      </details>
+      <details><summary>What do I need to run LiteCord?<svg><use href="#plus"/></svg></summary>
+        <p>Use Windows 10 (1903 or later) or 11, macOS 11 or later, or a recent 64-bit x86 Linux distribution with WebKitGTK 4.1. macOS and Linux support is experimental. Some features, including screen sharing on macOS, are still in development.</p>
+      </details>
+      <details><summary>Can I use my Vencord plugins?<svg><use href="#plus"/></svg></summary>
+        <p>LiteCord uses its own native plugin system. Some popular Vencord plugins have been ported to <a href="https://github.com/heyEnvy/LiteCord#litemods">LiteMods</a>. You can also use Vencord and BetterDiscord themes for colors, fonts, and backgrounds.</p>
+      </details>
+    </div>
+  </section>
+</main>
+  <footer class="wrap">
+    <a href="#top" class="brand"><img src="site/litecord.svg" alt="LiteCord home"></a>
+    <a href="https://github.com/heyEnvy/LiteCord#privacy-and-security">Privacy</a>
+    <a href="https://github.com/heyEnvy/LiteCord/issues">Report an issue</a>
+    <a href="https://github.com/heyEnvy/LiteCord">GitHub <svg><use href="#arrow"/></svg></a>
+  </footer>
+
+  <dialog id="viewer" aria-label="LiteCord app preview">
+    <button class="close" aria-label="Close preview" autofocus><svg><use href="#close"/></svg></button>
+    <div class="screen">
+      <img src="site/chat.webp" alt="Full-size preview of LiteCord’s chat window">
+      <img src="site/glass.webp" class="glass" alt="">
+    </div>
+  </dialog>
+  <dialog id="feature-viewer" aria-label="LiteCord feature preview">
+    <button class="close" aria-label="Close preview" autofocus><svg><use href="#close"/></svg></button>
+    <img alt="">
+  </dialog>
+  <dialog id="movie" aria-label="LiteCord trailer">
+    <button class="close" aria-label="Close trailer" autofocus><svg><use href="#close"/></svg></button>
+    <video controls playsinline preload="none" aria-label="LiteCord product tour with music and on-screen text">
+      <source src="ad/litecord-ad-vertical.mp4" media="(max-aspect-ratio: 4/5)" type="video/mp4">
+      <source src="ad/litecord-ad.mp4" type="video/mp4">
+    </video>
+    <p>Music by <a href="https://incompetech.com/">Kevin MacLeod</a> · “Nowhere Land” · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Edited for this trailer</p>
+  </dialog>
+</body>
+</html>

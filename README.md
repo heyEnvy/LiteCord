@@ -8,13 +8,16 @@
 **A lightweight, native Discord client for Windows, Linux and macOS, written in Rust.**<br>
 No Electron and no browser engine: one small program that looks and feels like Discord.
 
-[![Latest release](https://img.shields.io/github/v/release/heyEnvy/LiteCord?label=release&color=5865f2)](https://github.com/heyEnvy/LiteCord/releases/latest)
+<h2><a href="https://heyenvy.github.io/LiteCord/">Download LiteCord</a></h2>
+
+Windows · macOS · Linux
+
 ![Rust](https://img.shields.io/badge/rust-1.98%2B-dea584?logo=rust)
 ![UI](https://img.shields.io/badge/ui-egui%20%2F%20OpenGL-e67e22)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078d6)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-ed4245)](LICENSE)
 
-<a href="#download">Download</a> ·
+<a href="#download">Installation guide</a> ·
 <a href="#screenshots">Screenshots</a> ·
 <a href="#features">Features</a> ·
 <a href="#litemods">LiteMods</a> ·
@@ -77,8 +80,21 @@ Memory grows while you are in a call or a busy server. To watch what LiteCord us
 
 ## Download
 
-Everything is on the [Releases](https://github.com/heyEnvy/LiteCord/releases) page. LiteCord has
-no website, so a site offering it anywhere else is not LiteCord's.
+**[Download LiteCord for Windows, macOS or Linux](https://heyenvy.github.io/LiteCord/#download)**
+
+You can also download the same installers directly from GitHub.
+
+| [Windows](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup.exe) | [macOS](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-macOS.dmg) | [Linux](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-Linux.run) |
+| --- | --- | --- |
+| Windows 10 and 11 | Apple Silicon and Intel | x86-64 |
+
+Choose your platform and keep the installer. Each time you run it online, it checks
+[the latest stable release](https://github.com/heyEnvy/LiteCord/releases/latest)
+and verifies the signed app package before installing. GitHub's source archives are for developers.
+
+**Already using LiteCord?** If automatic updates are enabled, keep using the app.
+The numbered packages, checksums and signatures under Assets support older versions.
+For a new installation, choose one of the three downloads above.
 
 Releases cannot be changed after they are published and come with GitHub's release attestation.
 With the [GitHub CLI](https://cli.github.com) you can check that a file is exactly the one
@@ -92,17 +108,18 @@ gh release verify-asset v<version> <file> -R heyEnvy/LiteCord
 
 Windows 10 (1903 or newer) or Windows 11. No administrator rights are needed.
 
-**Installer.** Download `LiteCordSetup-<version>.exe` from
-[Releases](https://github.com/heyEnvy/LiteCord/releases/latest) and run it.
+**Windows installer.** [Download LiteCordSetup.exe](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup.exe).
+Run it while online. It downloads the latest stable Windows package and checks its signature and checksum before opening setup.
+You can reuse the same installer for future releases.
 
 - The installer is not code-signed, so SmartScreen may warn you the first time: choose
   **More info → Run anyway**.
 - An installed LiteCord keeps itself up to date. Turn that off in **Settings → About**. Running a
   newer installer also updates it, and your settings and login stay.
-- To check a download against its `.sha256` file, in PowerShell:
+- Compare the SHA-256 below with the digest GitHub displays next to the file.
 
   ```powershell
-  (Get-FileHash -Algorithm SHA256 .\LiteCordSetup-<version>.exe).Hash
+  (Get-FileHash -Algorithm SHA256 .\LiteCordSetup.exe).Hash
   ```
 
 **Scoop.** With [Scoop](https://scoop.sh), in PowerShell:
@@ -126,23 +143,16 @@ Needs a 64-bit distribution from 2022 or newer: Ubuntu 22.04+, Debian 12+, Fedor
    sudo pacman -S webkit2gtk-4.1          # Arch
    ```
 
-2. Download `LiteCord-<version>-linux-x86_64.tar.gz` from
-   [Releases](https://github.com/heyEnvy/LiteCord/releases/latest), unpack it and run
-   `install.sh`. It installs LiteCord for your account only (no root) and adds it to your app
-   menu:
+2. Download [LiteCordSetup-Linux.run](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-Linux.run).
+   Open a terminal in your download folder and run these commands without sudo.
 
    ```sh
-   tar -xzf LiteCord-<version>-linux-x86_64.tar.gz
-   cd LiteCord-<version>-linux-x86_64
-   ./install.sh
+   chmod +x LiteCordSetup-Linux.run
+   ./LiteCordSetup-Linux.run
    ```
 
-An installed copy keeps itself up to date (turn that off in **Settings → About**).
-`./install.sh --uninstall` removes it. To check a download first:
-
-```sh
-sha256sum -c LiteCord-<version>-linux-x86_64.tar.gz.sha256
-```
+LiteCord appears in your app menu. Reuse the same file to update or run
+`./LiteCordSetup-Linux.run --uninstall` to remove it.
 
 <details>
 <summary>Good to know on Linux</summary>
@@ -195,21 +205,13 @@ sha256sum -c LiteCord-<version>-linux-x86_64.tar.gz.sha256
 
 One app for Apple Silicon and Intel Macs, macOS 11 or newer.
 
-1. Download `LiteCord-<version>-macos-universal.dmg`, open it and drag LiteCord into
-   Applications.
-2. LiteCord is not notarized by Apple, so macOS blocks the first start. Try to open it once, then
-   choose **System Settings → Privacy & Security → Open Anyway**. Or in Terminal:
+1. Quit LiteCord and open [LiteCordSetup-macOS.dmg](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-macOS.dmg).
+2. Double-click **LiteCord Setup**, then choose **Install**. The app goes in Applications,
+   or your personal Applications folder when you lack write access on a fresh install.
+3. Eject the installer and open LiteCord from Applications.
 
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/LiteCord.app
-   ```
-
-A copy in Applications keeps itself up to date (turn that off in **Settings → About**). One
-started straight from the disk image does not. To check a download first:
-
-```sh
-shasum -a 256 -c LiteCord-<version>-macos-universal.dmg.sha256
-```
+The installer and app are ad hoc signed and have no Apple notarization. macOS may block them
+on first launch. Verify the download before using **Privacy & Security** in System Settings.
 
 <details>
 <summary>Good to know on macOS</summary>
