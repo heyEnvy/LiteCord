@@ -1,8 +1,4 @@
-# Builds LiteCord for Linux on GitHub's machines. Every push gets a download
-# under the run's "Artifacts". A version tag (v1.2.3) also attaches the
-# .tar.gz to that version's draft release, next to the Windows installer; the
-# release is published once everything is attached (releases are immutable
-# from then on, with GitHub's release attestation).
+# Read-only build. publish-release.ps1 collects and verifies the artifacts.
 name: Linux build
 
 # LiteCord: run by hand only (Actions tab or `gh workflow run`), so pushes
@@ -86,26 +82,3 @@ jobs:
 
       - name: Test the login page's script
         run: node apps/litecord/src/login-handoff.test.mjs
-
-  release:
-    # The only job that may write to the repository: it attaches what `build`
-    # made, and runs nothing from the repository itself.
-    needs: build
-    # As before, the build is attached even when a later step of `build` (the
-    # tests) failed. Without a build there is nothing to download, and this fails.
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: litecord-linux-x86_64
-          path: dist
-
-      - name: Attach to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" dist/*.tar.gz dist/*.tar.gz.sha256 --clobber

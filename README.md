@@ -520,8 +520,11 @@ desktop processor). Later builds only rebuild what changed. The program ends up 
 
 ### 3. Build the installer (optional)
 
-`build-installer.cmd` builds everything in release mode and writes
-`dist\LiteCordSetup-<version>.exe` with its `.sha256`:
+For Windows updates, `build-installer.cmd` writes the versioned app package
+`dist\LiteCordSetup-<version>.exe` and its checksum. The three online installers
+stay identical across releases. See the [release guide](docs/releases.md).
+The app checks for signed
+updates one minute after startup and then every six hours when automatic updates are enabled.
 
 ```powershell
 .\build-installer.cmd

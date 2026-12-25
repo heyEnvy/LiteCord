@@ -1,12 +1,13 @@
 [package]
 name = "litecord-setup"
-description = "LiteCord's Windows installer and uninstaller"
+description = "LiteCord online installers and Windows packaging tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-# Three programs: LiteCordSetup (litecord.exe and the uninstaller are
+# The web installer downloads the signed versioned package. The package
+# contains LiteCordSetup (litecord.exe and the uninstaller are
 # appended to it as a ZIP archive), the small uninstaller it leaves in the
 # install folder, and the build step that appends them.
 # Build it all with build-installer.cmd at the repository root.
@@ -28,6 +29,10 @@ path = "src/bin/pack.rs"
 name = "litecord-sign"
 path = "src/bin/sign.rs"
 
+[[bin]]
+name = "litecord-web"
+path = "src/bin/web.rs"
+
 [dependencies]
 flate2 = "1"
 # litecord-sign (all three already in the build: ed25519-dalek and sha2
@@ -35,6 +40,9 @@ flate2 = "1"
 ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] }
 sha2 = "0.10"
 getrandom = "0.2"
+
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
+tokio = { version = "1", features = ["rt", "time"] }
 
 [build-dependencies]
 embed-resource = "2"

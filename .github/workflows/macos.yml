@@ -1,9 +1,4 @@
-# Builds LiteCord for macOS on GitHub's machines: LiteCord.app in a .dmg, for
-# Apple Silicon (or, asked, Apple Silicon and Intel in one app). Every run
-# starts the app on a Mac and keeps screenshots of it; the .dmg is under the
-# run's "Artifacts" for two days. Run on a version tag
-# (`gh workflow run macos.yml --ref v1.2.3`), it always builds the universal
-# app and attaches it to that version's draft release, as linux.yml does.
+# Read-only build. publish-release.ps1 collects and verifies the artifacts.
 name: macOS build
 
 # LiteCord: run by hand only (Actions tab or `gh workflow run macos.yml`), so
@@ -92,24 +87,3 @@ jobs:
             dist/*.dmg
             dist/*.dmg.sha256
           retention-days: 2
-
-  release:
-    # The only job that may write to the repository: it attaches what `mac`
-    # made to the version's draft release, and runs nothing from the repository.
-    needs: mac
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: litecord-macos
-          path: dist
-
-      - name: Attach to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" dist/*.dmg dist/*.dmg.sha256 --clobber

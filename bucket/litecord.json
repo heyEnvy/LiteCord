@@ -24,7 +24,7 @@
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/heyEnvy/LiteCord/releases/download/v$version/LiteCordSetup-$version.exe#/dl.zip",
+                "url": "https://github.com/heyEnvy/LiteCord-packages/releases/download/v$version/LiteCordSetup-$version.exe#/dl.zip",
                 "hash": {
                     "url": "$url.sha256"
                 }

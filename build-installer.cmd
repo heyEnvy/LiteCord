@@ -1,4 +1,5 @@
 @echo off
+rem LiteCordSetup.exe is the permanent web installer. Publish with publish-release.ps1.
 rem Builds dist\LiteCordSetup-<version>.exe: LiteCord's installer for Windows,
 rem and next to it LiteCordSetup-<version>.exe.sha256, its checksum (for
 rem anyone downloading it to check they got exactly this file), and, on the
@@ -18,6 +19,7 @@ rem would ignore the same flags given as build.rustflags.)
 set "REMAP=--config "target.'cfg(windows)'.rustflags=['--remap-path-prefix=%USERPROFILE%=~','--remap-path-prefix=%CD%=litecord']""
 rem (The same for C code built along the way, such as Opus: MSVC's file-name trim.)
 set "CFLAGS=/d1trimfile:%USERPROFILE%\"
+set "CXXFLAGS=%CFLAGS%"
 
 rem The registry's address (server\README.md) is built in from the environment
 rem variable LITECORD_REGISTRY_URL or, without it, from the first line of
@@ -43,7 +45,7 @@ if not defined LIBCLANG_PATH (echo LLVM is missing: install it, see the README's
 echo LLVM: found
 
 cargo build --release %REMAP% -p litecord || exit /b 1
-cargo build --release %REMAP% -p litecord-setup || exit /b 1
+cargo build --release %REMAP% -p litecord-setup --bin litecord-setup --bin litecord-pack --bin litecord-sign --bin litecord-uninstall || exit /b 1
 
 rem The installer's name carries the version (the workspace's, in Cargo.toml).
 set "VER="
