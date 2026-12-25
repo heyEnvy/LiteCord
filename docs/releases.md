@@ -1,19 +1,14 @@
 # Publish LiteCord
 
-The stable release of heyEnvy/LiteCord is the single version pointer. Only attach
-LiteCordSetup.exe, LiteCordSetup-macOS.dmg and LiteCordSetup-Linux.run. GitHub adds
-its own source archives and attestation. Keep the public packages repository
-heyEnvy/LiteCord-packages under the same owner with a default branch and immutable
-releases enabled. Never upload the private update key to GitHub.
+The stable release of heyEnvy/LiteCord is the single version pointer. Feature three downloads in the release notes and README, one per platform.
+Keep all three signed versioned packages and their checksum and signature files
+on every stable release too. Clients through 1.2.1 look for those nine files on
+the latest release, even if they skipped several versions. GitHub lists them
+under Assets alongside the three installers and its own generated archives.
 
-## First release after 1.2.1
-
-The original Windows web installer and older clients hardcode the old download paths.
-The default three-file release requires those users to download a new installer once.
-For a gradual migration, optionally use `-Bridge` on the first release to also attach
-the legacy files. Leave it as Latest long enough for installed copies to update, then
-publish the next version normally. Anyone who skips the transition still needs the
-new installer once. Keep the previous immutable releases intact.
+New clients use heyEnvy/LiteCord-packages for the same nine files. Keep this
+repository public with a default branch and immutable releases enabled. Never
+upload the private update key to GitHub.
 
 ## Release from the maintainer's Windows account
 

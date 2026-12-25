@@ -85,8 +85,9 @@ Choose your platform and keep the installer. Each time you run it online, it che
 [the latest stable release](https://github.com/heyEnvy/LiteCord/releases/latest)
 and verifies the signed app package before installing. GitHub's source archives are for developers.
 
-**Upgrading from 1.2.1 or earlier?** Get the new installer once. Older installers and
-updaters look for packages in the old location. Your settings and login stay in place.
+**Already using LiteCord?** If automatic updates are enabled, keep using the app.
+The numbered packages, checksums and signatures under Assets support older versions.
+For a new installation, choose one of the three downloads above.
 
 Releases cannot be changed after they are published and come with GitHub's release attestation.
 With the [GitHub CLI](https://cli.github.com) you can check that a file is exactly the one

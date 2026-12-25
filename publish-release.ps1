@@ -4,7 +4,6 @@ param(
     [Parameter(Mandatory, ParameterSetName='Prepare')][switch]$Prepare,
     [Parameter(Mandatory, ParameterSetName='Publish')][long]$LinuxRun,
     [Parameter(Mandatory, ParameterSetName='Publish')][long]$MacRun,
-    [Parameter(ParameterSetName='Publish')][switch]$Bridge,
     [Parameter(ParameterSetName='Publish')][switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -112,12 +111,11 @@ Keep your installer. Each run downloads and verifies the latest stable version.
 - **macOS** - Open the disk image and run LiteCord Setup. Supports Apple Silicon and Intel.
 - **Linux x86-64** - Run ``chmod +x LiteCordSetup-Linux.run && ./LiteCordSetup-Linux.run`` in the download folder.
 
-Coming from 1.2.1 or earlier? Download the new installer once to keep getting automatic updates. [Installation help](https://github.com/$repo/blob/$tag/README.md#download)
+Already using LiteCord with automatic updates enabled? No reinstall is needed. The numbered files, checksums and signatures under Assets let older versions update automatically. [Installation help](https://github.com/$repo/blob/$tag/README.md#download)
 "@
-    if ($Bridge) {
-        $installers += $assets
-        $notes += "`n`nThe numbered packages below are for older clients only."
-    }
+    # Clients through 1.2.1 resolve these files on the latest release only.
+    # Keep them even if a user skips several versions.
+    $installers += $assets
     Invoke-LiteCordGitHub release create $tag -R $repo --verify-tag --latest --title "LiteCord $version" --notes $notes @installers
     Test-LiteCordRelease $repo $installers
     Write-Output "Verified https://github.com/$repo/releases/tag/$tag"
