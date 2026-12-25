@@ -51,17 +51,8 @@ jobs:
             exit 1
           fi
 
-      - name: Build and test the online installer
-        run: |
-          cargo test --locked -p litecord-setup --bin litecord-web
-          cargo build --locked --release -p litecord-setup --bin litecord-web
-
       - name: Package
-        run: |
-          sh packaging/linux/package.sh
-          install -m 755 target/release/litecord-web dist/LiteCordSetup-Linux.run
-          cd dist
-          sha256sum LiteCordSetup-Linux.run > LiteCordSetup-Linux.run.sha256
+        run: sh packaging/linux/package.sh
 
       - name: Memory check
         # How much RAM the build holds on Linux (the demo on a virtual screen,
@@ -76,7 +67,6 @@ jobs:
         with:
           name: litecord-linux-x86_64
           path: |
-            dist/LiteCordSetup-Linux.run*
             dist/*.tar.gz
             dist/*.tar.gz.sha256
 

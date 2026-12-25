@@ -45,7 +45,7 @@ if not defined LIBCLANG_PATH (echo LLVM is missing: install it, see the README's
 echo LLVM: found
 
 cargo build --release %REMAP% -p litecord || exit /b 1
-cargo build --release %REMAP% -p litecord-setup || exit /b 1
+cargo build --release %REMAP% -p litecord-setup --bin litecord-setup --bin litecord-pack --bin litecord-sign --bin litecord-uninstall || exit /b 1
 
 rem The installer's name carries the version (the workspace's, in Cargo.toml).
 set "VER="
@@ -53,8 +53,6 @@ for /f "tokens=2 delims== " %%v in ('findstr /b /c:"version = " Cargo.toml') do 
 if not defined VER (echo Couldn't read the version from Cargo.toml & exit /b 1)
 
 if not exist dist mkdir dist
-copy /y "target\release\litecord-web.exe" "dist\LiteCordSetup.exe" >nul || exit /b 1
-powershell -NoProfile -Command "$h = (Get-FileHash -Algorithm SHA256 'dist\LiteCordSetup.exe').Hash.ToLower(); Set-Content -Encoding ascii 'dist\LiteCordSetup.exe.sha256' ($h + '  LiteCordSetup.exe')" || exit /b 1
 target\release\litecord-pack.exe target\release\litecord-setup.exe "dist\LiteCordSetup-%VER%.exe" || exit /b 1
 powershell -NoProfile -Command "$h = (Get-FileHash -Algorithm SHA256 'dist\LiteCordSetup-%VER%.exe').Hash.ToLower(); Set-Content -Encoding ascii 'dist\LiteCordSetup-%VER%.exe.sha256' ($h + '  LiteCordSetup-%VER%.exe')" || exit /b 1
 

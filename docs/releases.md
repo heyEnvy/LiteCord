@@ -10,6 +10,14 @@ New clients use heyEnvy/LiteCord-packages for the same nine files. Keep this
 repository public with a default branch and immutable releases enabled. Never
 upload the private update key to GitHub.
 
+## Permanent installers
+
+Use the three original online installers from v1.2.2 for every app version.
+They resolve the latest stable version when opened. The publisher checks their
+SHA-256 hashes and attaches identical copies so older latest-download links
+keep working. The numbered Windows EXE is an update payload for the app.
+Do not replace it with the online installer.
+
 ## Release from the maintainer's Windows account
 
 1. Merge the reviewed changes. Update the workspace version and lockfile for each new
@@ -20,7 +28,7 @@ upload the private update key to GitHub.
    ```powershell
    .\build-installer.cmd
    cargo test --locked -p litecord-setup
-   git tag -a v1.2.2 -m "LiteCord 1.2.2"
+   git tag -a v1.2.3 -m "LiteCord 1.2.3"  # Example only. Use the actual new version.
    .\publish-release.ps1 -Prepare
    gh run list -R heyEnvy/LiteCord --commit (git rev-parse HEAD)
    ```

@@ -77,7 +77,7 @@ Memory grows while you are in a call or a busy server. To watch what LiteCord us
 
 ## Download
 
-| [Windows](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup.exe) | [macOS](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup-macOS.dmg) | [Linux](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup-Linux.run) |
+| [Windows](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup.exe) | [macOS](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-macOS.dmg) | [Linux](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-Linux.run) |
 | --- | --- | --- |
 | Windows 10 and 11 | Apple Silicon and Intel | x86-64 |
 
@@ -101,7 +101,7 @@ gh release verify-asset v<version> <file> -R heyEnvy/LiteCord
 
 Windows 10 (1903 or newer) or Windows 11. No administrator rights are needed.
 
-**Windows installer.** [Download LiteCordSetup.exe](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup.exe).
+**Windows installer.** [Download LiteCordSetup.exe](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup.exe).
 Run it while online. It downloads the latest stable Windows package and checks its signature and checksum before opening setup.
 You can reuse the same installer for future releases.
 
@@ -136,7 +136,7 @@ Needs a 64-bit distribution from 2022 or newer: Ubuntu 22.04+, Debian 12+, Fedor
    sudo pacman -S webkit2gtk-4.1          # Arch
    ```
 
-2. Download [LiteCordSetup-Linux.run](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup-Linux.run).
+2. Download [LiteCordSetup-Linux.run](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-Linux.run).
    Open a terminal in your download folder and run these commands without sudo.
 
    ```sh
@@ -198,7 +198,7 @@ LiteCord appears in your app menu. Reuse the same file to update or run
 
 One app for Apple Silicon and Intel Macs, macOS 11 or newer.
 
-1. Quit LiteCord and open [LiteCordSetup-macOS.dmg](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup-macOS.dmg).
+1. Quit LiteCord and open [LiteCordSetup-macOS.dmg](https://github.com/heyEnvy/LiteCord/releases/download/v1.2.2/LiteCordSetup-macOS.dmg).
 2. Double-click **LiteCord Setup**, then choose **Install**. The app goes in Applications,
    or your personal Applications folder when you lack write access on a fresh install.
 3. Eject the installer and open LiteCord from Applications.
@@ -513,11 +513,10 @@ desktop processor). Later builds only rebuild what changed. The program ends up 
 
 ### 3. Build the installer (optional)
 
-`build-installer.cmd` builds everything in release mode and writes
-the web installer `dist\LiteCordSetup.exe` and the update package
-`dist\LiteCordSetup-<version>.exe`, each with a `.sha256` file.
-For all three platforms, follow the [release guide](docs/releases.md).
-Only the reusable installers belong on the main release. The app checks for signed
+For Windows updates, `build-installer.cmd` writes the versioned app package
+`dist\LiteCordSetup-<version>.exe` and its checksum. The three online installers
+stay identical across releases. See the [release guide](docs/releases.md).
+The app checks for signed
 updates one minute after startup and then every six hours when automatic updates are enabled.
 
 ```powershell

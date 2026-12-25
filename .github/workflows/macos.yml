@@ -66,20 +66,8 @@ jobs:
           cargo test --locked --release -p discord -p rencord -p litecord --target aarch64-apple-darwin
           node apps/litecord/src/login-handoff.test.mjs
 
-      - name: Build and test the universal online installer
-        if: env.UNIVERSAL == 'true'
-        run: |
-          cargo test --locked -p litecord-setup --bin litecord-web
-          for arch in aarch64 x86_64; do
-            cargo build --locked --release -p litecord-setup --bin litecord-web --target "$arch-apple-darwin"
-          done
-
       - name: Package
         run: sh packaging/macos/package.sh target/aarch64-apple-darwin/release/litecord "${{ env.UNIVERSAL == 'true' && 'target/x86_64-apple-darwin/release/litecord' || '' }}"
-
-      - name: Package the universal online installer
-        if: env.UNIVERSAL == 'true'
-        run: sh packaging/macos/package-setup.sh
 
       - name: Smoke test
         run: sh packaging/macos/smoke-test.sh

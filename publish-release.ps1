@@ -51,9 +51,8 @@ try {
     if ($LASTEXITCODE) { throw 'Tracked files changed. Build from the release commit.' }
     $tagged = git rev-parse --verify "$tag^{commit}"
     if ($LASTEXITCODE -or $tagged -ne $head) { throw "$tag must point to HEAD." }
-    $web = 'dist\LiteCordSetup.exe'
     $win = "dist\LiteCordSetup-$version.exe"
-    foreach ($file in $web,$win) {
+    foreach ($file in @($win)) {
         Test-LiteCordFile $file
         if ((Get-Item $file).VersionInfo.ProductVersion -ne $version) { throw "Unexpected version in $file" }
     }
@@ -82,9 +81,26 @@ try {
     Get-LiteCordBuild $MacRun macos litecord-macos "$out\macos"
     $linux = "$out\linux\LiteCord-$version-linux-x86_64.tar.gz"
     $mac = "$out\macos\LiteCord-$version-macos-universal.dmg"
-    $installers = @($web,"$out\linux\LiteCordSetup-Linux.run","$out\macos\LiteCordSetup-macOS.dmg")
     $payloads = @($win,$linux,$mac)
-    foreach ($path in ($installers + $payloads)) { Test-LiteCordFile $path }
+    foreach ($path in $payloads) { Test-LiteCordFile $path }
+
+    # Keep /latest/download links working with byte-for-byte copies of the
+    # original immutable installers. Only the signed app packages change.
+    $installerHashes = [ordered]@{
+        'LiteCordSetup-Linux.run' = '22cf83edf865860a580f5676329f0bf2ff88518a847d363eaebfe173ce42539f'
+        'LiteCordSetup-macOS.dmg' = '4164b22bc07dfae01d5dbb305a56f8b2a1cdbffc0b88dead8ca3361593048c7c'
+        'LiteCordSetup.exe' = 'bcfd3b0676c4cbd07142f30aae6a91c8de0214f512b6167d1d054dd12293d1ed'
+    }
+    $fixed = Join-Path $out 'installers'
+    New-Item -ItemType Directory -Path $fixed -Force | Out-Null
+    $installers = foreach ($name in $installerHashes.Keys) {
+        Invoke-LiteCordGitHub release download v1.2.2 -R $repo -p $name -D $fixed | Out-Null
+        $path = Join-Path $fixed $name
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $installerHashes[$name]) {
+            throw "Permanent installer changed: $name. Stopping before publication."
+        }
+        $path
+    }
     if ($CheckOnly) { Write-Output "Validated all three builds of $tag. Nothing signed or published."; return }
 
     $assets = @()
@@ -99,7 +115,7 @@ try {
         Invoke-LiteCordGitHub release create $tag -R $packages --title "LiteCord $version packages" --notes "Signed builds for https://github.com/$repo/commit/$head" @assets
     }
     Test-LiteCordRelease $packages $assets
-    $base = "https://github.com/$repo/releases/latest/download"
+    $base = "https://github.com/$repo/releases/download/v1.2.2"
     $notes = @"
 ## Install LiteCord
 
