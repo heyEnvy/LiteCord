@@ -1,6 +1,6 @@
 [package]
 name = "litecord-setup"
-description = "LiteCord's Windows installer and uninstaller"
+description = "LiteCord online installers and Windows packaging tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -41,12 +41,13 @@ ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] 
 sha2 = "0.10"
 getrandom = "0.2"
 
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
+tokio = { version = "1", features = ["rt", "time"] }
+
 [build-dependencies]
 embed-resource = "2"
 
 [target.'cfg(windows)'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
-tokio = { version = "1", features = ["rt", "time"] }
 # litecord-sign's key, sealed to the Windows account (DPAPI), as LiteCord's
 # caches are; the version and features LiteCord already uses.
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography"] }

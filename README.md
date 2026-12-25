@@ -77,8 +77,16 @@ Memory grows while you are in a call or a busy server. To watch what LiteCord us
 
 ## Download
 
-Everything is on the [Releases](https://github.com/heyEnvy/LiteCord/releases) page. LiteCord has
-no website, so a site offering it anywhere else is not LiteCord's.
+| [Windows](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup.exe) | [macOS](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup-macOS.dmg) | [Linux](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup-Linux.run) |
+| --- | --- | --- |
+| Windows 10 and 11 | Apple Silicon and Intel | x86-64 |
+
+Choose your platform and keep the installer. Each time you run it online, it checks
+[the latest stable release](https://github.com/heyEnvy/LiteCord/releases/latest)
+and verifies the signed app package before installing. GitHub's source archives are for developers.
+
+**Upgrading from 1.2.1 or earlier?** Get the new installer once. Older installers and
+updaters look for packages in the old location. Your settings and login stay in place.
 
 Releases cannot be changed after they are published and come with GitHub's release attestation.
 With the [GitHub CLI](https://cli.github.com) you can check that a file is exactly the one
@@ -100,7 +108,7 @@ You can reuse the same installer for future releases.
   **More info → Run anyway**.
 - An installed LiteCord keeps itself up to date. Turn that off in **Settings → About**. Running a
   newer installer also updates it, and your settings and login stay.
-- To check a download against its `.sha256` file, in PowerShell:
+- Compare the SHA-256 below with the digest GitHub displays next to the file.
 
   ```powershell
   (Get-FileHash -Algorithm SHA256 .\LiteCordSetup.exe).Hash
@@ -127,23 +135,16 @@ Needs a 64-bit distribution from 2022 or newer: Ubuntu 22.04+, Debian 12+, Fedor
    sudo pacman -S webkit2gtk-4.1          # Arch
    ```
 
-2. Download `LiteCord-<version>-linux-x86_64.tar.gz` from
-   [Releases](https://github.com/heyEnvy/LiteCord/releases/latest), unpack it and run
-   `install.sh`. It installs LiteCord for your account only (no root) and adds it to your app
-   menu:
+2. Download [LiteCordSetup-Linux.run](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup-Linux.run).
+   Open a terminal in your download folder and run these commands without sudo.
 
    ```sh
-   tar -xzf LiteCord-<version>-linux-x86_64.tar.gz
-   cd LiteCord-<version>-linux-x86_64
-   ./install.sh
+   chmod +x LiteCordSetup-Linux.run
+   ./LiteCordSetup-Linux.run
    ```
 
-An installed copy keeps itself up to date (turn that off in **Settings → About**).
-`./install.sh --uninstall` removes it. To check a download first:
-
-```sh
-sha256sum -c LiteCord-<version>-linux-x86_64.tar.gz.sha256
-```
+LiteCord appears in your app menu. Reuse the same file to update or run
+`./LiteCordSetup-Linux.run --uninstall` to remove it.
 
 <details>
 <summary>Good to know on Linux</summary>
@@ -196,21 +197,13 @@ sha256sum -c LiteCord-<version>-linux-x86_64.tar.gz.sha256
 
 One app for Apple Silicon and Intel Macs, macOS 11 or newer.
 
-1. Download `LiteCord-<version>-macos-universal.dmg`, open it and drag LiteCord into
-   Applications.
-2. LiteCord is not notarized by Apple, so macOS blocks the first start. Try to open it once, then
-   choose **System Settings → Privacy & Security → Open Anyway**. Or in Terminal:
+1. Quit LiteCord and open [LiteCordSetup-macOS.dmg](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup-macOS.dmg).
+2. Double-click **LiteCord Setup**, then choose **Install**. The app goes in Applications,
+   or your personal Applications folder when you lack write access on a fresh install.
+3. Eject the installer and open LiteCord from Applications.
 
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/LiteCord.app
-   ```
-
-A copy in Applications keeps itself up to date (turn that off in **Settings → About**). One
-started straight from the disk image does not. To check a download first:
-
-```sh
-shasum -a 256 -c LiteCord-<version>-macos-universal.dmg.sha256
-```
+The installer and app are ad hoc signed and have no Apple notarization. macOS may block them
+on first launch. Verify the download before using **Privacy & Security** in System Settings.
 
 <details>
 <summary>Good to know on macOS</summary>
@@ -522,10 +515,9 @@ desktop processor). Later builds only rebuild what changed. The program ends up 
 `build-installer.cmd` builds everything in release mode and writes
 the web installer `dist\LiteCordSetup.exe` and the update package
 `dist\LiteCordSetup-<version>.exe`, each with a `.sha256` file.
-Publish both files and both checksums with the versioned package's `.sig` on
-the stable GitHub release. The versioned filename keeps existing clients compatible.
-They check one minute after startup and every six hours when automatic updates are
-enabled. Restart once the update is ready. A Git tag alone does not deliver updates.
+For all three platforms, follow the [release guide](docs/releases.md).
+Only the reusable installers belong on the main release. The app checks for signed
+updates one minute after startup and then every six hours when automatic updates are enabled.
 
 ```powershell
 .\build-installer.cmd

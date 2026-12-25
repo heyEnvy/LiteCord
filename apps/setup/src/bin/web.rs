@@ -1,19 +1,20 @@
-//! Permanent Windows entry point. The versioned package is also what old clients install.
+//! Reusable online installers. Each run pins one signed build to the latest stable tag.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(not(windows))]
-fn main() {}
+#[path = "../../../release.rs"]
+mod release;
 
-#[cfg(windows)]
 fn main() {
     std::process::exit(web::run());
 }
 
-#[cfg(windows)]
 mod web {
+    use super::release::{self, RELEASES};
     use sha2::{Digest, Sha256};
     use std::{fs, io::Write, path::Path, time::Duration};
+    #[cfg(windows)]
     use windows::core::{w, HSTRING};
+    #[cfg(windows)]
     use windows::Win32::{
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -24,30 +25,11 @@ mod web {
     };
 
     include!("../../../update_signature.rs");
-    const RELEASES: &str = "https://github.com/heyEnvy/LiteCord/releases";
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    fn numbers(s: &str) -> Option<[u32; 3]> {
-        let mut parts = s.split('.');
-        let mut result = [0; 3];
-        for part in &mut result {
-            let text = parts.next()?;
-            *part = text.parse().ok()?;
-            if part.to_string() != text {
-                return None;
-            }
-        }
-        parts.next().is_none().then_some(result)
-    }
-
     fn version(page: &str) -> Result<&str> {
-        let v = page
-            .strip_prefix(RELEASES)
-            .and_then(|s| s.strip_prefix("/tag/v"))
-            .ok_or("Unexpected release page")?;
-        if numbers(v).ok_or("Invalid release version")?
-            < numbers(env!("CARGO_PKG_VERSION")).unwrap()
-        {
+        let v = release::version(page).ok_or("Invalid LiteCord release page or version")?;
+        if release::numbers(v) < release::numbers(env!("CARGO_PKG_VERSION")) {
             return Err("The latest release is older than this installer.".into());
         }
         Ok(v)
@@ -80,7 +62,10 @@ mod web {
         Ok(hash)
     }
 
-    async fn download(file: &Path, dialog: Option<&IProgressDialog>) -> Result<()> {
+    async fn download(
+        file: &Path,
+        progress: impl Fn(&str, u64, u64) -> Result<()>,
+    ) -> Result<String> {
         let client = reqwest::Client::builder()
             .user_agent(concat!("LiteCordSetup/", env!("CARGO_PKG_VERSION")))
             .https_only(true)
@@ -94,20 +79,18 @@ mod web {
             .await?
             .error_for_status()?;
         let v = version(page.url().as_str())?;
-        let url = format!("{RELEASES}/download/v{v}/LiteCordSetup-{v}.exe");
+        let index = if cfg!(windows) {
+            0
+        } else if cfg!(target_os = "linux") {
+            1
+        } else {
+            2
+        };
+        let url = release::url(v, &release::files(v)[index]);
         let sum = sidecar(&client, format!("{url}.sha256")).await?;
         let sig = sidecar(&client, format!("{url}.sig")).await?;
         let hash = check(&sum, &sig, v)?;
-        if let Some(d) = dialog {
-            unsafe {
-                d.SetLine(
-                    1,
-                    &HSTRING::from(format!("Downloading LiteCord {v}")),
-                    false,
-                    None,
-                )?;
-            }
-        }
+        progress(v, 0, 0)?;
         let mut response = client
             .get(url)
             .timeout(Duration::from_secs(1800))
@@ -125,35 +108,39 @@ mod web {
             }
             out.write_all(&chunk)?;
             digest.update(&chunk);
-            if let Some(d) = dialog {
-                if total > 0 {
-                    unsafe {
-                        d.SetProgress64(done, total)?;
-                    }
-                }
-            }
+            progress(v, done, total)?;
         }
         out.flush()?;
         if format!("{:x}", digest.finalize()) != hash {
             return Err("Download checksum mismatch.".into());
         }
-        Ok(())
+        Ok(v.to_owned())
     }
 
     struct Work(std::path::PathBuf);
+    impl Work {
+        fn create() -> Result<Self> {
+            let mut id = [0; 16];
+            getrandom::getrandom(&mut id).map_err(|_| "Cannot prepare a temporary folder")?;
+            let dir =
+                std::env::temp_dir().join(format!("LiteCord-{:032x}", u128::from_le_bytes(id)));
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(&dir)?;
+            Ok(Self(dir))
+        }
+    }
     impl Drop for Work {
         fn drop(&mut self) {
-            let _ = fs::remove_file(self.0.join("setup.exe"));
-            let _ = fs::remove_dir(&self.0);
+            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
+    #[cfg(windows)]
     fn install(silent: bool) -> Result<i32> {
-        let mut id = [0; 16];
-        getrandom::getrandom(&mut id).map_err(|_| "Cannot prepare a temporary folder")?;
-        let dir = std::env::temp_dir().join(format!("LiteCord-{:032x}", u128::from_le_bytes(id)));
-        fs::create_dir(&dir)?;
-        let work = Work(dir);
+        let work = Work::create()?;
         let file = work.0.join("setup.exe");
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -176,7 +163,23 @@ mod web {
             }
         };
         let result = rt.block_on(async {
-            let mut task = std::pin::pin!(download(&file, dialog.as_ref()));
+            let mut task = std::pin::pin!(download(&file, |v, done, total| {
+                if let Some(d) = &dialog {
+                    unsafe {
+                        if done == 0 {
+                            d.SetLine(
+                                1,
+                                &HSTRING::from(format!("Downloading LiteCord {v}")),
+                                false,
+                                None,
+                            )?;
+                        } else if total > 0 {
+                            d.SetProgress64(done, total)?;
+                        }
+                    }
+                }
+                Ok(())
+            }));
             loop {
                 if let Some(d) = &dialog {
                     if unsafe { d.HasUserCancelled().as_bool() } {
@@ -204,6 +207,7 @@ mod web {
         Ok(status.code().unwrap_or(1))
     }
 
+    #[cfg(windows)]
     pub fn run() -> i32 {
         let silent = litecord_setup::Options::from_args().silent;
         unsafe {
@@ -225,27 +229,133 @@ mod web {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn install_package(file: &Path, v: &str) -> Result<()> {
+        use std::process::Command;
+        let dir = file.parent().unwrap();
+        let unpack = Command::new("tar")
+            .arg("-xzf")
+            .arg(file)
+            .arg("-C")
+            .arg(dir)
+            .status()?;
+        if !unpack.success() {
+            return Err("Could not unpack LiteCord.".into());
+        }
+        let script = dir.join(format!("LiteCord-{v}-linux-x86_64/install.sh"));
+        if !Command::new("/bin/sh").arg(script).status()?.success() {
+            return Err("Linux installation failed.".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn install_package(file: &Path, _: &str) -> Result<()> {
+        let output = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                include_str!("../../../../packaging/macos/install.sh"),
+                "LiteCord",
+            ])
+            .arg(file)
+            .arg(file.with_file_name("mount"))
+            .output()?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr)
+                .trim()
+                .to_owned()
+                .into());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn install() -> Result<()> {
+        let work = Work::create()?;
+        let file = work.0.join(if cfg!(target_os = "macos") {
+            "package.dmg"
+        } else {
+            "package.tar.gz"
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        eprintln!("Checking for the latest LiteCord release...");
+        let v = rt.block_on(download(&file, |v, done, _| {
+            if done == 0 {
+                eprintln!("Downloading LiteCord {v}...");
+            }
+            Ok(())
+        }))?;
+        install_package(&file, &v)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn run() -> i32 {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--uninstall")) {
+            return std::process::Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    include_str!("../../../../packaging/linux/install.sh"),
+                    "LiteCord",
+                    "--uninstall",
+                ])
+                .status()
+                .ok()
+                .and_then(|s| s.code())
+                .unwrap_or(1);
+        }
+        match install() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("LiteCord could not be installed: {e}");
+                1
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn run() -> i32 {
+        use std::process::Command;
+        let mut prompt = Command::new("/usr/bin/osascript");
+        prompt.args(["-e", r#"display dialog "Quit LiteCord before continuing. Download and install the latest LiteCord for this Mac?" with title "LiteCord Setup" buttons {"Cancel", "Install"} default button "Install" cancel button "Cancel""#]);
+        if !prompt.status().is_ok_and(|s| s.success()) {
+            return 1;
+        }
+        let _ = Command::new("/usr/bin/osascript").args(["-e", r#"display notification "Downloading and verifying the latest release..." with title "LiteCord Setup""#]).status();
+        let (message, code) = match install() {
+            Ok(()) => (
+                "LiteCord is installed. Open it from Applications.".to_owned(),
+                0,
+            ),
+            Err(e) => (format!("LiteCord could not be installed.\n\n{e}"), 1),
+        };
+        // Pass the message as data. It may include a network or filesystem error.
+        let _ = Command::new("/usr/bin/osascript").args(["-e", "on run argv", "-e",
+            r#"display dialog (item 1 of argv) with title "LiteCord Setup" buttons {"OK"} default button "OK""#,
+            "-e", "end run", "--", &message]).status();
+        code
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
 
         #[test]
-        fn accepts_only_stable_versions_from_our_repository() {
+        fn refuses_downgrades() {
             let base = format!("{RELEASES}/tag/v");
             let current = env!("CARGO_PKG_VERSION");
             assert_eq!(version(&format!("{base}{current}")).unwrap(), current);
-            assert_eq!(version(&format!("{base}10.2.0")).unwrap(), "10.2.0");
-            for bad in [
-                "1.0.0",
-                "2.0.0-rc",
-                "2.0.0/extra",
-                "2.0.0?x",
-                "2.0",
-                "2.00.0",
-            ] {
-                assert!(version(&format!("{base}{bad}")).is_err());
-            }
-            assert!(version("https://example.com/releases/tag/v10.2.0").is_err());
+            assert!(version(&format!("{base}1.0.0")).is_err());
+        }
+
+        #[test]
+        fn verifies_the_published_windows_package_and_rejects_replays() {
+            let hash = "815c128f584750ca1d8b36b39f4a10cd0fe43ac640cf9caeeca82257dd4633df";
+            let sig = "68938050442465434d1efd6ae9b6862def08bdf90f23193d80fdfa721a6cc207cd3606660721ba7986b65e3b76b18e93fa55d9ff6581283ff5b0790f0d9a5402";
+            assert_eq!(check(hash, sig, "1.2.1").unwrap(), hash);
+            assert!(check(hash, sig, "1.2.2").is_err());
+            assert!(check(&"0".repeat(64), sig, "1.2.1").is_err());
         }
 
         #[test]

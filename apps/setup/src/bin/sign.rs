@@ -19,8 +19,8 @@
 //! The key file is `%USERPROFILE%\.litecord-release\update-key` (not under
 //! AppData, which packaged apps see a copy of), or the file
 //! `LITECORD_UPDATE_KEY` names. build-installer.cmd signs the installer with
-//! it when it's there; sign-release-downloads.ps1 signs the Linux and macOS
-//! downloads that GitHub Actions attached to a draft release.
+//! it when it's there. publish-release.ps1 signs the Linux and macOS
+//! packages after validating their GitHub Actions runs.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

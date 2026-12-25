@@ -29,7 +29,7 @@ Dependencies:
 MinimumOSVersion: 10.0.18362.0
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/heyEnvy/LiteCord/releases/download/v$version/LiteCordSetup-$version.exe
+  InstallerUrl: https://github.com/heyEnvy/LiteCord-packages/releases/download/v$version/LiteCordSetup-$version.exe
   InstallerSha256: $sha256
 ManifestType: installer
 ManifestVersion: 1.28.0

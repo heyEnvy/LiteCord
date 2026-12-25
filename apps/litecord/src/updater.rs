@@ -50,14 +50,10 @@ macro_rules! repo {
     };
 }
 
-/// The latest published (not draft, not pre-release) release.
-const LATEST: &str = concat!("https://api.github.com/repos/", repo!(), "/releases/latest");
-/// The public page that redirects to the latest release's tag: read when the
-/// API's allowance (60 an hour per address without a login) is used up (#275),
-/// and opened by the green button of a copy that doesn't update itself.
+#[path = "../../release.rs"]
+mod release;
+/// The public page that redirects to the latest stable tag.
 pub const LATEST_PAGE: &str = concat!("https://github.com/", repo!(), "/releases/latest");
-/// Where downloads come from (nothing else is installed).
-const DOWNLOADS: &str = concat!("https://github.com/", repo!(), "/releases/download/");
 pub const RELEASES_PAGE: &str = concat!("https://github.com/", repo!(), "/releases");
 /// LiteCord's GitHub page.
 pub const REPO_PAGE: &str = concat!("https://github.com/", repo!());
@@ -296,7 +292,7 @@ impl Install {
             #[cfg(target_os = "macos")]
             Self::Mac(_) => 2,
         };
-        std::mem::take(&mut release_files(version)[which])
+        std::mem::take(&mut release::files(version)[which])
     }
 
     /// Removes what the last update left behind: the program it moved aside
@@ -482,7 +478,7 @@ fn run(status: &Mutex<Status>, wake: &Receiver<()>, ctx: &eframe::egui::Context,
         ctx.request_repaint();
     };
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(60)).user_agent("LiteCord").build() else { return };
+    let Ok(client) = reqwest::Client::builder().https_only(true).timeout(Duration::from_secs(60)).user_agent("LiteCord").build() else { return };
     if let Some(install) = install {
         install.clean_up();
     }
@@ -504,7 +500,7 @@ fn run(status: &Mutex<Status>, wake: &Receiver<()>, ctx: &eframe::egui::Context,
             let out = status.lock().ok().and_then(|s| if let Status::Available(v) = &*s { Some(v.clone()) } else { None });
             set(Status::Checking);
             match runtime.block_on(latest(&client)) {
-                Ok((version, _)) if newer(&version, &installed) => {
+                Ok(version) if newer(&version, &installed) => {
                     log::info!("updater: LiteCord {version} is out");
                     set(Status::Available(version));
                 }
@@ -535,60 +531,26 @@ fn run(status: &Mutex<Status>, wake: &Receiver<()>, ctx: &eframe::egui::Context,
     }
 }
 
-/// The files a release updates each system from: the Windows installer,
-/// the Linux archive and the macOS disk image.
-fn release_files(version: &str) -> [String; 3] {
-    [format!("LiteCordSetup-{version}.exe"), format!("LiteCord-{version}-linux-x86_64.tar.gz"), format!("LiteCord-{version}-macos-universal.dmg")]
-}
-
-/// The release a `/releases/tag/<tag>` page is for, with every system's
-/// download, checksum and signature where releases keep them (each download
-/// is still checked against its checksum and signature).
-fn release_at(page: &str) -> Option<serde_json::Value> {
-    let tag = page.strip_prefix(RELEASES_PAGE)?.strip_prefix("/tag/")?.split(['?', '#']).next().filter(|t| !t.is_empty() && !t.contains('/'))?;
-    let asset = |name: String| serde_json::json!({ "name": name, "browser_download_url": format!("{DOWNLOADS}{tag}/{name}"), "size": 0 });
-    let assets: Vec<serde_json::Value> = release_files(tag.trim_start_matches('v')).into_iter().flat_map(|file| [asset(format!("{file}.sha256")), asset(format!("{file}.sig")), asset(file)]).collect();
-    Some(serde_json::json!({ "tag_name": tag, "assets": assets }))
-}
-
-/// The latest release's version, and GitHub's description of it.
-async fn latest(client: &reqwest::Client) -> Result<(String, serde_json::Value), String> {
-    let offline = |e: reqwest::Error| crate::i18n::trf("Couldn't reach GitHub ({e})", &[("e", &e)]);
-    let answer = client.get(LATEST).header("Accept", "application/vnd.github+json").send().await.map_err(offline)?;
-    let release: serde_json::Value = if matches!(answer.status().as_u16(), 403 | 429) {
-        log::info!("updater: GitHub's API allowance is used up, reading the release page instead");
-        let page = client.get(LATEST_PAGE).send().await.and_then(|r| r.error_for_status()).map_err(offline)?;
-        release_at(page.url().as_str()).ok_or_else(|| crate::i18n::tr("GitHub's answer had no version in it").to_string())?
-    } else {
-        answer.error_for_status().map_err(offline)?.json().await.map_err(offline)?
-    };
-    let version = release["tag_name"].as_str().map(|t| t.trim_start_matches('v').to_string()).ok_or_else(|| crate::i18n::tr("GitHub's answer had no version in it").to_string())?;
-    Ok((version, release))
+/// Resolve the same stable tag as the web installers, without an API token or quota.
+async fn latest(client: &reqwest::Client) -> Result<String, String> {
+    let page = client.get(LATEST_PAGE).send().await.and_then(|r| r.error_for_status())
+        .map_err(|e| crate::i18n::trf("Couldn't reach GitHub ({e})", &[("e", &e)]))?;
+    release::version(page.url().as_str()).map(str::to_owned)
+        .ok_or_else(|| crate::i18n::tr("GitHub's answer had no version in it").to_string())
 }
 
 /// Install the latest release if it is newer than `installed`: its version
 /// when it was.
 async fn update(client: &reqwest::Client, install: &Install, installed: &str, set: &impl Fn(Status)) -> Result<Option<String>, String> {
-    let (version, release) = latest(client).await?;
+    let version = latest(client).await?;
     if !newer(&version, installed) {
         return Ok(None);
     }
     let name = install.asset(&version);
-    let asset = |file: &str| {
-        release["assets"].as_array().into_iter().flatten().find(|a| a["name"] == file).and_then(|a| Some((a["browser_download_url"].as_str()?.to_string(), a["size"].as_u64().unwrap_or(0))))
-    };
-    let (Some((url, size)), Some((sum_url, _))) = (asset(&name), asset(&format!("{name}.sha256"))) else {
-        let missing = if cfg!(windows) { "LiteCord {version} has no Windows installer yet" } else { "LiteCord {version} has no download for this system yet" };
-        return Err(crate::i18n::trf(missing, &[("version", &version)]));
-    };
+    let url = release::url(&version, &name);
+    let sum_url = format!("{url}.sha256");
+    let sig_url = format!("{url}.sig");
     let unsigned = if cfg!(windows) { "LiteCord {version}'s installer isn't signed" } else { "LiteCord {version}'s download isn't signed" };
-    let Some((sig_url, _)) = asset(&format!("{name}.sig")) else {
-        return Err(crate::i18n::trf(unsigned, &[("version", &version)]));
-    };
-    if !url.starts_with(DOWNLOADS) || !sum_url.starts_with(DOWNLOADS) || !sig_url.starts_with(DOWNLOADS) {
-        let elsewhere = if cfg!(windows) { "LiteCord {version}'s installer isn't on LiteCord's release page" } else { "LiteCord {version}'s download isn't on LiteCord's release page" };
-        return Err(crate::i18n::trf(elsewhere, &[("version", &version)]));
-    }
     let failed = |e: reqwest::Error| crate::i18n::trf("Couldn't download LiteCord {version} ({e})", &[("version", &version), ("e", &e)]);
     let sums = client.get(&sum_url).send().await.and_then(|r| r.error_for_status()).map_err(failed)?.text().await.map_err(failed)?;
     let expected = sums.split_whitespace().next().filter(|h| h.len() == 64).ok_or_else(|| crate::i18n::trf("LiteCord {version}'s checksum file is unreadable", &[("version", &version)]))?.to_ascii_lowercase();
@@ -603,7 +565,7 @@ async fn update(client: &reqwest::Client, install: &Install, installed: &str, se
     let work = work_dir().map_err(|e| crate::i18n::trf("Couldn't save the download ({e})", &[("e", &e)]))?;
     let file = work.join(&name);
     let mut response = client.get(&url).timeout(Duration::from_secs(30 * 60)).send().await.and_then(|r| r.error_for_status()).map_err(failed)?;
-    let total = response.content_length().unwrap_or(size);
+    let total = response.content_length().unwrap_or(0);
     let downloaded = async {
         use sha2::Digest;
         use std::io::Write;
@@ -763,22 +725,7 @@ mod tests {
         assert!(ed25519_dalek::VerifyingKey::from_bytes(&UPDATE_KEY.unwrap()).is_ok());
     }
 
-    #[test]
-    #[ignore = "reads LiteCord's live release page; LiteCord has no public releases yet (see `repo!`)"]
-    fn the_release_page_names_the_latest_release() {
-        let r = release_at("https://github.com/heyEnvy/LiteCord/releases/tag/v1.0.0").unwrap();
-        assert_eq!(r["tag_name"], "v1.0.0");
-        let urls: Vec<&str> = r["assets"].as_array().unwrap().iter().filter_map(|a| a["browser_download_url"].as_str()).collect();
-        assert!(urls.contains(&"https://github.com/heyEnvy/LiteCord/releases/download/v1.0.0/LiteCordSetup-1.0.0.exe"));
-        assert!(urls.contains(&"https://github.com/heyEnvy/LiteCord/releases/download/v1.0.0/LiteCordSetup-1.0.0.exe.sha256"));
-        // Linux and macOS update from the same page.
-        assert!(urls.contains(&"https://github.com/heyEnvy/LiteCord/releases/download/v1.0.0/LiteCord-1.0.0-linux-x86_64.tar.gz.sig"));
-        assert!(urls.contains(&"https://github.com/heyEnvy/LiteCord/releases/download/v1.0.0/LiteCord-1.0.0-macos-universal.dmg"));
-        // (Not redirected: no tag, no release.)
-        assert!(release_at("https://github.com/heyEnvy/LiteCord/releases/latest").is_none());
-        assert!(release_at("https://example.com/releases/tag/v9").is_none());
-    }
-    use super::{newer, release_at, signed_by, update_message, work_dir, UPDATE_KEY};
+    use super::{newer, signed_by, update_message, work_dir, UPDATE_KEY};
 
     #[test]
     fn each_update_gets_a_new_folder_only_its_user_can_open() {

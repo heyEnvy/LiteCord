@@ -56,7 +56,7 @@ jobs:
             exit 1
           fi
           setup="LiteCordSetup-$version.exe"
-          gh release download "v$version" -p "$setup" -p "$setup.sha256"
+          gh release download "v$version" -R heyEnvy/LiteCord-packages -p "$setup" -p "$setup.sha256"
           sha256=$(sha256sum "$setup" | cut -d ' ' -f 1)
           published=$(cut -d ' ' -f 1 < "$setup.sha256" | tr 'A-F' 'a-f')
           if [ "$sha256" != "$published" ]; then

@@ -1,5 +1,5 @@
 @echo off
-rem LiteCordSetup.exe is the permanent web installer. Existing clients use the versioned payload.
+rem LiteCordSetup.exe is the permanent web installer. Publish with publish-release.ps1.
 rem Builds dist\LiteCordSetup-<version>.exe: LiteCord's installer for Windows,
 rem and next to it LiteCordSetup-<version>.exe.sha256, its checksum (for
 rem anyone downloading it to check they got exactly this file), and, on the

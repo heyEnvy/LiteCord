@@ -1,9 +1,4 @@
-# Builds LiteCord for macOS on GitHub's machines: LiteCord.app in a .dmg, for
-# Apple Silicon (or, asked, Apple Silicon and Intel in one app). Every run
-# starts the app on a Mac and keeps screenshots of it; the .dmg is under the
-# run's "Artifacts" for two days. Run on a version tag
-# (`gh workflow run macos.yml --ref v1.2.3`), it always builds the universal
-# app and attaches it to that version's draft release, as linux.yml does.
+# Read-only build. publish-release.ps1 collects and verifies the artifacts.
 name: macOS build
 
 # LiteCord: run by hand only (Actions tab or `gh workflow run macos.yml`), so
@@ -71,8 +66,20 @@ jobs:
           cargo test --locked --release -p discord -p rencord -p litecord --target aarch64-apple-darwin
           node apps/litecord/src/login-handoff.test.mjs
 
+      - name: Build and test the universal online installer
+        if: env.UNIVERSAL == 'true'
+        run: |
+          cargo test --locked -p litecord-setup --bin litecord-web
+          for arch in aarch64 x86_64; do
+            cargo build --locked --release -p litecord-setup --bin litecord-web --target "$arch-apple-darwin"
+          done
+
       - name: Package
         run: sh packaging/macos/package.sh target/aarch64-apple-darwin/release/litecord "${{ env.UNIVERSAL == 'true' && 'target/x86_64-apple-darwin/release/litecord' || '' }}"
+
+      - name: Package the universal online installer
+        if: env.UNIVERSAL == 'true'
+        run: sh packaging/macos/package-setup.sh
 
       - name: Smoke test
         run: sh packaging/macos/smoke-test.sh
@@ -92,24 +99,3 @@ jobs:
             dist/*.dmg
             dist/*.dmg.sha256
           retention-days: 2
-
-  release:
-    # The only job that may write to the repository: it attaches what `mac`
-    # made to the version's draft release, and runs nothing from the repository.
-    needs: mac
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: litecord-macos
-          path: dist
-
-      - name: Attach to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" dist/*.dmg dist/*.dmg.sha256 --clobber
