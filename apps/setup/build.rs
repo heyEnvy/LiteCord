@@ -54,6 +54,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
         resources(&out, &manifest_dir, "litecord-setup", "LiteCord Setup");
+        resources(&out, &manifest_dir, "litecord-web", "LiteCord Web Installer");
         resources(&out, &manifest_dir, "litecord-uninstall", "LiteCord Uninstaller");
         // Windows looks for a program's DLLs in the program's own folder first. An
         // installer runs from Downloads, where anything may have been saved next

@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "discord"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4307,7 +4307,7 @@ dependencies = [
 
 [[package]]
 name = "litecord"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -4365,13 +4365,15 @@ dependencies = [
 
 [[package]]
 name = "litecord-setup"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ed25519-dalek",
  "embed-resource",
  "flate2",
  "getrandom 0.2.17",
+ "reqwest",
  "sha2",
+ "tokio",
  "windows 0.58.0",
  "windows-sys 0.59.0",
 ]
@@ -6364,7 +6366,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rencord"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "chrono",
  "discord",

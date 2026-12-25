@@ -49,7 +49,7 @@ impl ApiError {
 #[derive(Clone)]
 pub struct Http {
     /// Talks to discord.com with the web client's headers, over the
-    /// browser's TLS handshake and HTTP/2 settings.
+    /// browser's TLS profile with protocol selection in discord_client.
     client: wreq::Client,
     /// Plain client for everything else (CDN downloads, themes): no Discord headers.
     plain: reqwest::Client,
@@ -542,8 +542,7 @@ fn discord_headers() -> reqwest::header::HeaderMap {
     h
 }
 
-/// Log, once per run, which HTTP version Discord's API answers over (HTTP/2
-/// when the connection offered it, as a browser's does).
+/// Log the negotiated HTTP version once per run.
 fn note_http_version(version: reqwest::Version) {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -580,8 +579,12 @@ pub(crate) fn discord_client() -> wreq::Client {
     static CLIENT: std::sync::OnceLock<wreq::Client> = std::sync::OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            wreq::Client::builder()
-                .emulation(crate::fingerprint::browser_emulation())
+            let builder = wreq::Client::builder().emulation(crate::fingerprint::browser_emulation());
+            // Windows clients have seen 403s across API endpoints on HTTP/2.
+            // Select the protocol up front so we never retry a message POST.
+            #[cfg(windows)]
+            let builder = builder.http1_only();
+            builder
                 .cookie_store(true)
                 // (As before: a request that is redirected isn't followed.)
                 .redirect(wreq::redirect::Policy::none())
@@ -1695,6 +1698,28 @@ fn with_attachments(mut body: Value, mut stored: Vec<Value>, msg: &OutgoingMessa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_api_offers_only_http_11() {
+        use tokio::io::AsyncReadExt;
+        // Inspect the first TLS record locally, before authentication or any API call.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}/", listener.local_addr().unwrap());
+        let request = tokio::spawn(async move { discord_client().get(url).send().await });
+        let hello = tokio::time::timeout(Duration::from_secs(5), async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert_eq!(socket.read_u8().await.unwrap(), 22); // TLS handshake
+            let _version = socket.read_u16().await.unwrap();
+            let mut record = vec![0; socket.read_u16().await.unwrap() as usize];
+            socket.read_exact(&mut record).await.unwrap();
+            record
+        }).await.expect("no local ClientHello");
+        request.abort();
+        // ALPN extension 16, with a single length-prefixed protocol.
+        let alpn = b"\x00\x10\x00\x0b\x00\x09\x08http/1.1";
+        assert!(hello.windows(alpn.len()).any(|bytes| bytes == alpn));
+    }
 
     #[test]
     fn a_voice_message_is_sent_as_discord_expects_it() {

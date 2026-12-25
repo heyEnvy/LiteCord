@@ -6,7 +6,8 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-# Three programs: LiteCordSetup (litecord.exe and the uninstaller are
+# The web installer downloads the signed versioned package. The package
+# contains LiteCordSetup (litecord.exe and the uninstaller are
 # appended to it as a ZIP archive), the small uninstaller it leaves in the
 # install folder, and the build step that appends them.
 # Build it all with build-installer.cmd at the repository root.
@@ -28,6 +29,10 @@ path = "src/bin/pack.rs"
 name = "litecord-sign"
 path = "src/bin/sign.rs"
 
+[[bin]]
+name = "litecord-web"
+path = "src/bin/web.rs"
+
 [dependencies]
 flate2 = "1"
 # litecord-sign (all three already in the build: ed25519-dalek and sha2
@@ -40,6 +45,8 @@ getrandom = "0.2"
 embed-resource = "2"
 
 [target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
+tokio = { version = "1", features = ["rt", "time"] }
 # litecord-sign's key, sealed to the Windows account (DPAPI), as LiteCord's
 # caches are; the version and features LiteCord already uses.
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography"] }

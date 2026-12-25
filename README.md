@@ -92,8 +92,9 @@ gh release verify-asset v<version> <file> -R heyEnvy/LiteCord
 
 Windows 10 (1903 or newer) or Windows 11. No administrator rights are needed.
 
-**Installer.** Download `LiteCordSetup-<version>.exe` from
-[Releases](https://github.com/heyEnvy/LiteCord/releases/latest) and run it.
+**Windows installer.** [Download LiteCordSetup.exe](https://github.com/heyEnvy/LiteCord/releases/latest/download/LiteCordSetup.exe).
+Run it while online. It downloads the latest stable Windows package and checks its signature and checksum before opening setup.
+You can reuse the same installer for future releases.
 
 - The installer is not code-signed, so SmartScreen may warn you the first time: choose
   **More info → Run anyway**.
@@ -102,7 +103,7 @@ Windows 10 (1903 or newer) or Windows 11. No administrator rights are needed.
 - To check a download against its `.sha256` file, in PowerShell:
 
   ```powershell
-  (Get-FileHash -Algorithm SHA256 .\LiteCordSetup-<version>.exe).Hash
+  (Get-FileHash -Algorithm SHA256 .\LiteCordSetup.exe).Hash
   ```
 
 **Scoop.** With [Scoop](https://scoop.sh), in PowerShell:
@@ -519,7 +520,12 @@ desktop processor). Later builds only rebuild what changed. The program ends up 
 ### 3. Build the installer (optional)
 
 `build-installer.cmd` builds everything in release mode and writes
-`dist\LiteCordSetup-<version>.exe` with its `.sha256`:
+the web installer `dist\LiteCordSetup.exe` and the update package
+`dist\LiteCordSetup-<version>.exe`, each with a `.sha256` file.
+Publish both files and both checksums with the versioned package's `.sig` on
+the stable GitHub release. The versioned filename keeps existing clients compatible.
+They check one minute after startup and every six hours when automatic updates are
+enabled. Restart once the update is ready. A Git tag alone does not deliver updates.
 
 ```powershell
 .\build-installer.cmd

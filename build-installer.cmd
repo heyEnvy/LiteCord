@@ -1,4 +1,5 @@
 @echo off
+rem LiteCordSetup.exe is the permanent web installer. Existing clients use the versioned payload.
 rem Builds dist\LiteCordSetup-<version>.exe: LiteCord's installer for Windows,
 rem and next to it LiteCordSetup-<version>.exe.sha256, its checksum (for
 rem anyone downloading it to check they got exactly this file), and, on the
@@ -18,6 +19,7 @@ rem would ignore the same flags given as build.rustflags.)
 set "REMAP=--config "target.'cfg(windows)'.rustflags=['--remap-path-prefix=%USERPROFILE%=~','--remap-path-prefix=%CD%=litecord']""
 rem (The same for C code built along the way, such as Opus: MSVC's file-name trim.)
 set "CFLAGS=/d1trimfile:%USERPROFILE%\"
+set "CXXFLAGS=%CFLAGS%"
 
 rem The registry's address (server\README.md) is built in from the environment
 rem variable LITECORD_REGISTRY_URL or, without it, from the first line of
@@ -51,6 +53,8 @@ for /f "tokens=2 delims== " %%v in ('findstr /b /c:"version = " Cargo.toml') do 
 if not defined VER (echo Couldn't read the version from Cargo.toml & exit /b 1)
 
 if not exist dist mkdir dist
+copy /y "target\release\litecord-web.exe" "dist\LiteCordSetup.exe" >nul || exit /b 1
+powershell -NoProfile -Command "$h = (Get-FileHash -Algorithm SHA256 'dist\LiteCordSetup.exe').Hash.ToLower(); Set-Content -Encoding ascii 'dist\LiteCordSetup.exe.sha256' ($h + '  LiteCordSetup.exe')" || exit /b 1
 target\release\litecord-pack.exe target\release\litecord-setup.exe "dist\LiteCordSetup-%VER%.exe" || exit /b 1
 powershell -NoProfile -Command "$h = (Get-FileHash -Algorithm SHA256 'dist\LiteCordSetup-%VER%.exe').Hash.ToLower(); Set-Content -Encoding ascii 'dist\LiteCordSetup-%VER%.exe.sha256' ($h + '  LiteCordSetup-%VER%.exe')" || exit /b 1
 

@@ -9,7 +9,7 @@
 //! sealed to their Windows account (DPAPI), outside the repository.
 //!
 //! ```text
-//! litecord-sign keygen                  make the key, once (prints the public key for updater.rs)
+//! litecord-sign keygen                  make the key, once (prints the public key for update_signature.rs)
 //! litecord-sign sign <file> <version>   write <file>.sig
 //! litecord-sign public                  print the public key
 //! litecord-sign export                  print the secret key, for a backup kept offline
@@ -63,7 +63,7 @@ fn keygen() -> Result<(), String> {
     save(&path, &secret)?;
     let key = ed25519_dalek::SigningKey::from_bytes(&secret);
     println!("Key saved to {}", path.display());
-    println!("Public key (UPDATE_KEY in apps/litecord/src/updater.rs):");
+    println!("Public key (UPDATE_KEY in apps/update_signature.rs):");
     println!("{}", hex(key.verifying_key().as_bytes()));
     println!("Back it up offline (`litecord-sign export`): without it, installed copies can't be updated any more.");
     Ok(())
@@ -104,19 +104,16 @@ fn sign(file: &str, version: &str) -> Result<(), String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let sha256 = hex(&sha2::Sha256::digest(&bytes));
     let signature = key.sign(update_message(version, &sha256).as_bytes());
+    if !signed_by(UPDATE_KEY.as_ref(), version, &sha256, &hex(&signature.to_bytes())) {
+        return Err("The signing key does not match the key trusted by installed LiteCord clients.".into());
+    }
     let out = format!("{file}.sig");
     std::fs::write(&out, format!("{}\n", hex(&signature.to_bytes()))).map_err(|e| format!("{out}: {e}"))?;
     println!("Signed {file} as LiteCord {version}");
     Ok(())
 }
 
-/// What is signed: the version and the download's SHA-256 (lowercase hex),
-/// so a signed download can't be published again as another version. (The
-/// "LiteCordSetup" prefix is the same for every download.) The
-/// updater builds the same text (`update_message` in updater.rs).
-fn update_message(version: &str, sha256: &str) -> String {
-    format!("LiteCordSetup {version} {sha256}")
-}
+include!("../../../update_signature.rs");
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
